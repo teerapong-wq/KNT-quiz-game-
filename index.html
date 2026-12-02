@@ -356,8 +356,8 @@
             const [playerName, setPlayerName] = useState('');
             const [joinedPin, setJoinedPin] = useState('');
             const [myPlayerId, setMyPlayerId] = useState('');
-            const [hasAnswered, setHasAnswered] = useState(false);
-            const [selectedOption, setSelectedOption] = useState(null);
+            const [hasAnswered, setHasAnswered] = useState(false); // สถานะกดยืนยันคำตอบแล้วหรือยัง
+            const [selectedOption, setSelectedOption] = useState(null); // ตัวเลือกที่กำลังเลือกอยู่ (เปลี่ยนได้จนกว่าจะกดยืนยัน)
 
             // คอยรับรายชื่อผู้เล่นที่เข้ามาในห้อง Real-time
             useEffect(() => {
@@ -949,22 +949,28 @@
                         }
                     })
                     .catch((err) => {
-                        showToast('❌ ไม่สามารถเชื่อมต่อฐานข้อมูลได้: ' + err.message, 'error');
+                        console.error('Join room error:', err);
+                        showToast('❌ เกิดข้อผิดพลาดในการเชื่อมต่อห้อง: ' + err.message, 'error');
                     });
             };
 
-            const handleAnswerSubmit = (optionIndex) => {
+            const handleSelectOption = (optionIndex) => {
                 if (hasAnswered || gameState !== 'QUESTION' || !myPlayerId || !joinedPin) return;
-                setHasAnswered(true);
                 setSelectedOption(optionIndex);
                 playSound('click');
+            };
+
+            const handleConfirmAnswer = () => {
+                if (hasAnswered || selectedOption === null || selectedOption === undefined || gameState !== 'QUESTION' || !myPlayerId || !joinedPin) return;
+                setHasAnswered(true);
+                playSound('correct');
 
                 if (dbRef.current) {
                     dbRef.current.ref('rooms/' + joinedPin + '/players/' + myPlayerId).once('value', (snapshot) => {
                         const playerVal = snapshot.val() || {};
-                        const updatedHistory = { ...(playerVal.answersHistory || {}), [currentQuestionIndex]: optionIndex };
+                        const updatedHistory = { ...(playerVal.answersHistory || {}), [currentQuestionIndex]: selectedOption };
                         dbRef.current.ref('rooms/' + joinedPin + '/players/' + myPlayerId).update({
-                            lastAnswer: optionIndex,
+                            lastAnswer: selectedOption,
                             answerTime: timeLeft,
                             answersHistory: updatedHistory
                         });
@@ -1909,12 +1915,12 @@
 
                                         <div className="grid grid-cols-1 gap-3">
                                             {(currentQuestionData.options || []).map((opt, idx) => {
-                                                const isSelected = hasAnswered && selectedOption === idx;
+                                                const isSelected = selectedOption === idx;
                                                 return (
                                                     <button 
                                                         key={idx}
                                                         disabled={hasAnswered}
-                                                        onClick={() => handleAnswerSubmit(idx)}
+                                                        onClick={() => handleSelectOption(idx)}
                                                         className={`bg-white text-slate-900 border-4 ${choiceStyles[idx]?.border || 'border-slate-300'} ${
                                                             isSelected 
                                                                 ? 'ring-4 ring-purple-600 bg-purple-50 scale-[1.02] shadow-2xl' 
@@ -1927,8 +1933,10 @@
                                                         </span>
                                                         <span className="flex-1 text-slate-900 font-bold leading-snug">{opt}</span>
                                                         {isSelected && (
-                                                            <span className="text-xs bg-purple-600 text-white font-bold px-2.5 py-1 rounded-full shrink-0 shadow">
-                                                                ✓ ตัวเลือกของคุณ
+                                                            <span className={`text-xs text-white font-bold px-2.5 py-1 rounded-full shrink-0 shadow ${
+                                                                hasAnswered ? 'bg-emerald-600' : 'bg-purple-600'
+                                                            }`}>
+                                                                {hasAnswered ? '🔒 ยืนยันแล้ว' : '● กำลังเลือก'}
                                                             </span>
                                                         )}
                                                     </button>
@@ -1936,9 +1944,30 @@
                                             })}
                                         </div>
 
-                                        {hasAnswered && (
-                                            <div className="bg-purple-950/80 border border-purple-500/50 text-purple-200 text-xs p-3 rounded-xl text-center font-bold animate-pulse">
-                                                🔒 ล็อกคำตอบเรียบร้อยแล้ว! กรุณารอตารางคะแนนบนหน้าจอใหญ่...
+                                        {!hasAnswered ? (
+                                            <div className="pt-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={selectedOption === null || selectedOption === undefined}
+                                                    onClick={handleConfirmAnswer}
+                                                    className={`w-full py-4 rounded-2xl font-black text-lg shadow-xl transition transform flex items-center justify-center gap-2 ${
+                                                        selectedOption !== null && selectedOption !== undefined
+                                                            ? 'bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500 text-white active:scale-95 cursor-pointer'
+                                                            : 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
+                                                    }`}>
+                                                    {selectedOption !== null && selectedOption !== undefined 
+                                                        ? `✅ ยืนยันคำตอบ (ข้อ ${optionIcons[selectedOption]})` 
+                                                        : '👆 กรุณาเลือกคำตอบด้านบนก่อนยืนยัน'}
+                                                </button>
+                                                {selectedOption !== null && selectedOption !== undefined && (
+                                                    <p className="text-center text-[11px] text-slate-400 mt-1.5">
+                                                        💡 สามารถกดเปลี่ยนตัวเลือกอื่นได้จนกว่าจะกดปุ่มยืนยัน
+                                                    </p>
+                                                )}
+                                            </div>
+                                        ) : (
+                                            <div className="bg-emerald-950/80 border border-emerald-500/50 text-emerald-200 text-xs p-3.5 rounded-xl text-center font-bold animate-pulse">
+                                                🔒 ยืนยันคำตอบเรียบร้อยแล้ว! กรุณารอตารางคะแนนบนหน้าจอใหญ่...
                                             </div>
                                         )}
                                     </div>
@@ -2075,4 +2104,4 @@
         );
     </script>
 </body>
-</html>
+</html>F
