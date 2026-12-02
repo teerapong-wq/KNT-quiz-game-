@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="th">
+<html lang="th" style="overscroll-behavior-y: contain;">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -19,9 +19,10 @@
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap');
-        body {
+        html, body {
             font-family: 'Kanit', sans-serif;
             user-select: none;
+            overscroll-behavior-y: contain; /* ป้องกันการปัดหน้าจอลงแล้วรีเฟรช (Pull-to-Refresh) บนมือถือ */
         }
         .animate-bounce-short {
             animation: bounce 0.5s ease-in-out 2;
@@ -42,6 +43,7 @@
         const DEFAULT_API_KEY = "AIzaSyDe4xNi-8jOm7Md7hszJy3iwh3_w7_GFrY";
         const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw-5N50clAOoW-CPQAW90UlKgmq0_9VFMZEoTb6HQrmeTAtSWTXLBJIwhf96g6t5uxc/exec";
         const WRONG_ANSWER_PENALTY = 300; // หักคะแนนเมื่อตอบผิด (คะแนนรวมต่ำสุดคือ 0)
+        const PLAYER_SESSION_KEY = "knt_quiz_active_player_session";
 
         // คลังชุดคำถามเริ่มต้นสำรอง (กรณีฐานข้อมูลยังว่าง)
         const DEFAULT_QUIZZES = [
@@ -199,6 +201,7 @@
                 try {
                     localStorage.removeItem('company_kahoot_quizzes');
                     localStorage.removeItem('kahoot_google_script_url');
+                    sessionStorage.removeItem(PLAYER_SESSION_KEY);
                 } catch(e) {}
                 window.location.reload();
             }
@@ -266,6 +269,19 @@
                 return localStorage.getItem('kahoot_google_script_url') || DEFAULT_SCRIPT_URL;
             });
 
+            // ฟังก์ชันจัดการ Session ของผู้เล่น (ป้องกันหลุดเมื่อรีเฟรชหน้าจอ)
+            const savePlayerSession = (pin, playerId, name) => {
+                try {
+                    sessionStorage.setItem(PLAYER_SESSION_KEY, JSON.stringify({ pin, playerId, name, savedAt: Date.now() }));
+                } catch(e) {}
+            };
+
+            const clearPlayerSession = () => {
+                try {
+                    sessionStorage.removeItem(PLAYER_SESSION_KEY);
+                } catch(e) {}
+            };
+
             // 1. เชื่อมต่อ Firebase Realtime Database และระบบยืนยันตัวตนอัตโนมัติเมื่อเปิดเว็บ
             useEffect(() => {
                 if (!window.firebase) return;
@@ -312,6 +328,48 @@
                             setFirebasePermissionError(true);
                         }
                     });
+
+                    // 🔄 Auto-Reconnect: กู้คืนสถานะผู้เล่นอัตโนมัติหากเผลอรีเฟรชหน้าจอระหว่างเล่นเกม
+                    try {
+                        const savedSessionRaw = sessionStorage.getItem(PLAYER_SESSION_KEY);
+                        if (savedSessionRaw) {
+                            const session = JSON.parse(savedSessionRaw);
+                            if (session && session.pin && session.playerId && session.name) {
+                                dbRef.current.ref('rooms/' + session.pin).once('value').then((roomSnap) => {
+                                    if (roomSnap.exists()) {
+                                        const roomData = roomSnap.val();
+                                        const playerRecord = roomData.players?.[session.playerId];
+                                        if (playerRecord && roomData.gameState !== 'FINISHED') {
+                                            setJoinedPin(session.pin);
+                                            setMyPlayerId(session.playerId);
+                                            setPlayerName(session.name);
+                                            if (roomData.gameState) setGameState(roomData.gameState);
+                                            if (roomData.currentQuestionIndex !== undefined) {
+                                                setCurrentQuestionIndex(roomData.currentQuestionIndex);
+                                            }
+                                            if (roomData.timeLeft !== undefined) setTimeLeft(roomData.timeLeft);
+                                            if (roomData.currentQuestion) setCurrentQuestionData(roomData.currentQuestion);
+                                            
+                                            // กู้คืนสถานะว่าข้อปัจจุบันตอบไปหรือยัง
+                                            if (playerRecord.lastAnswer !== null && playerRecord.lastAnswer !== undefined) {
+                                                setSelectedOption(Number(playerRecord.lastAnswer));
+                                                setHasAnswered(true);
+                                            } else {
+                                                setSelectedOption(null);
+                                                setHasAnswered(false);
+                                            }
+                                            setView('PLAYER_GAME');
+                                            showToast(`🔄 เชื่อมต่อกลับเข้าห้อง ${session.pin} อัตโนมัติแล้ว!`, 'success');
+                                        } else {
+                                            clearPlayerSession();
+                                        }
+                                    } else {
+                                        clearPlayerSession();
+                                    }
+                                }).catch(() => {});
+                            }
+                        }
+                    } catch(e) {}
 
                     return () => {
                         unsubscribeAuth();
@@ -388,7 +446,12 @@
                     const handleRoomUpdate = (snapshot) => {
                         const data = snapshot.val();
                         if (data) {
-                            if (data.gameState) setGameState(data.gameState);
+                            if (data.gameState) {
+                                setGameState(data.gameState);
+                                if (data.gameState === 'FINISHED') {
+                                    clearPlayerSession(); // ล้าง Session เมื่อเกมจบสมบูรณ์แล้ว
+                                }
+                            }
                             if (data.currentQuestionIndex !== undefined) {
                                 setCurrentQuestionIndex(data.currentQuestionIndex);
                             }
@@ -404,11 +467,22 @@
                 }
             }, [view, joinedPin]);
 
-            // รีเซ็ตการกดตอบเมื่อเปลี่ยนข้อใหม่
+            // รีเซ็ตการกดตอบเมื่อเปลี่ยนข้อใหม่ (ตรวจสอบเผื่อผู้เล่นเพิ่ง reconnect เข้ามาในข้อที่ตอบไปแล้ว)
             useEffect(() => {
-                if (gameState === 'QUESTION') {
-                    setHasAnswered(false);
-                    setSelectedOption(null);
+                if (gameState === 'QUESTION' && joinedPin && myPlayerId && dbRef.current) {
+                    dbRef.current.ref('rooms/' + joinedPin + '/players/' + myPlayerId + '/lastAnswer').once('value').then((snap) => {
+                        const ans = snap.val();
+                        if (ans !== null && ans !== undefined) {
+                            setSelectedOption(Number(ans));
+                            setHasAnswered(true);
+                        } else {
+                            setHasAnswered(false);
+                            setSelectedOption(null);
+                        }
+                    }).catch(() => {
+                        setHasAnswered(false);
+                        setSelectedOption(null);
+                    });
                 }
             }, [currentQuestionIndex, gameState]);
 
@@ -906,15 +980,14 @@
                 }
             };
 
-            // เข้าร่วมเล่นฝั่งพนักงาน (Player)
+            // เข้าร่วมเล่นฝั่งพนักงาน (Player) พร้อมระบบ Rejoin ชื่อเดิมอัตโนมัติ
             const handlePlayerJoin = (e) => {
                 e.preventDefault();
-                if (!playerName.trim() || !joinedPin.trim()) {
+                const cleanPin = joinedPin.trim();
+                const cleanName = playerName.trim();
+                if (!cleanName || !cleanPin) {
                     return showToast('กรุณากรอก PIN และชื่อของคุณ', 'error');
                 }
-                
-                const myId = 'p-' + Date.now();
-                setMyPlayerId(myId);
 
                 if (!dbRef.current && window.firebase) {
                     try {
@@ -930,22 +1003,56 @@
                     return showToast('❌ ไม่สามารถเชื่อมต่อระบบ Realtime Database ได้', 'error');
                 }
 
-                dbRef.current.ref('rooms/' + joinedPin).once('value')
+                dbRef.current.ref('rooms/' + cleanPin).once('value')
                     .then((snapshot) => {
                         if (snapshot.exists()) {
-                            dbRef.current.ref('rooms/' + joinedPin + '/players/' + myId).set({
-                                name: playerName,
-                                score: 0,
-                                lastAnswer: null,
-                                answerTime: 0,
-                                lastEarned: 0,
-                                answersHistory: {}
-                            }).then(() => {
+                            const roomData = snapshot.val();
+                            const existingPlayers = roomData.players || {};
+
+                            // ตรวจสอบว่ามีผู้เล่นชื่อเดียวกันในห้องนี้อยู่แล้วหรือไม่ (กรณีเผลอปิดแท็บแล้วเปิดใหม่)
+                            const existingEntry = Object.entries(existingPlayers).find(
+                                ([_, pVal]) => pVal.name && pVal.name.trim().toLowerCase() === cleanName.toLowerCase()
+                            );
+
+                            if (existingEntry) {
+                                const [existingId, existingData] = existingEntry;
+                                setMyPlayerId(existingId);
+                                setJoinedPin(cleanPin);
+                                setPlayerName(existingData.name);
+                                savePlayerSession(cleanPin, existingId, existingData.name);
+
+                                if (existingData.lastAnswer !== null && existingData.lastAnswer !== undefined) {
+                                    setSelectedOption(Number(existingData.lastAnswer));
+                                    setHasAnswered(true);
+                                } else {
+                                    setSelectedOption(null);
+                                    setHasAnswered(false);
+                                }
+
                                 setView('PLAYER_GAME');
                                 playSound('correct');
-                            });
+                                showToast(`🔄 กู้คืนข้อมูลและคะแนนเดิมของ "${existingData.name}" สำเร็จ!`, 'success');
+                            } else {
+                                const myId = 'p-' + Date.now();
+                                setMyPlayerId(myId);
+                                setJoinedPin(cleanPin);
+                                setPlayerName(cleanName);
+
+                                dbRef.current.ref('rooms/' + cleanPin + '/players/' + myId).set({
+                                    name: cleanName,
+                                    score: 0,
+                                    lastAnswer: null,
+                                    answerTime: 0,
+                                    lastEarned: 0,
+                                    answersHistory: {}
+                                }).then(() => {
+                                    savePlayerSession(cleanPin, myId, cleanName);
+                                    setView('PLAYER_GAME');
+                                    playSound('correct');
+                                });
+                            }
                         } else {
-                            showToast('❌ ไม่พบห้องรหัส PIN นี้ (' + joinedPin + ')', 'error');
+                            showToast('❌ ไม่พบห้องรหัส PIN นี้ (' + cleanPin + ')', 'error');
                         }
                     })
                     .catch((err) => {
@@ -1846,6 +1953,9 @@
                                             className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-center font-bold text-white focus:outline-none focus:border-blue-500"
                                         />
                                     </div>
+                                    <p className="text-[11px] text-slate-400 text-center">
+                                        💡 หากหลุดจากห้อง สามารถใส่ PIN เดิมและชื่อเดิมเพื่อกลับไปเล่นต่อด้วยคะแนนเดิมได้ทันที
+                                    </p>
                                     <button 
                                         type="submit"
                                         className="w-full bg-blue-600 hover:bg-blue-500 font-bold py-3.5 rounded-xl text-lg shadow-lg">
@@ -2104,4 +2214,4 @@
         );
     </script>
 </body>
-</html>F
+</html>
