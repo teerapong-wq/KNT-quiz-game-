@@ -42,7 +42,7 @@
         // ⚠️ นำ Web API Key จาก Firebase Console -> Project Settings มาวางตรงนี้ (ไม่ใช่รหัสผ่าน เป็นคีย์สาธารณะสำหรับเชื่อมต่อ Auth)
         const DEFAULT_API_KEY = "AIzaSyDe4xNi-8jOm7Md7hszJy3iwh3_w7_GFrY";
         const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw-5N50clAOoW-CPQAW90UlKgmq0_9VFMZEoTb6HQrmeTAtSWTXLBJIwhf96g6t5uxc/exec";
-        const WRONG_ANSWER_PENALTY = 300; // หักคะแนนเมื่อตอบผิด (คะแนนรวมต่ำสุดคือ 0)
+        const WRONG_ANSWER_PENALTY = 400; // หักคะแนนเมื่อตอบผิด (คะแนนรวมต่ำสุดคือ 0)
         const PLAYER_SESSION_KEY = "knt_quiz_active_player_session";
 
         // คลังชุดคำถามเริ่มต้นสำรอง (กรณีฐานข้อมูลยังว่าง)
@@ -858,7 +858,7 @@
             }, [view, gameState, currentQuestionIndex]);
 
             // คำนวณคะแนนเมื่อหมดเวลาในแต่ละข้อ (ดึงข้อมูลคำตอบล่าสุดจาก Firebase)
-            // กติกา: ตอบถูกได้คะแนนตามความเร็ว (สูงสุด 1,000) | ตอบผิดหัก 300 คะแนน | ไม่ได้ตอบ 0 คะแนน (คะแนนรวมต่ำสุดคือ 0)
+            // กติกา: ตอบถูกได้คะแนนตามความเร็ว (สูงสุด 1,000) | ตอบผิดหัก 400 คะแนน | ไม่ได้ตอบ 0 คะแนน (คะแนนรวมต่ำสุดคือ 0)
             const evaluateCurrentQuestion = () => {
                 setGameState('RESULT');
                 setAutoNextTime(5);
