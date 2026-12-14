@@ -1019,28 +1019,16 @@
                 }
                 const cleanScriptUrl = googleScriptUrl.trim();
                 
-                const response = await fetch(cleanScriptUrl, {
+                // ใช้ mode: 'no-cors' เพื่อให้เบราว์เซอร์ส่งข้อมูลข้ามโดเมนไปที่ Google Apps Script ได้โดยไม่ติดบล็อก CORS (Failed to fetch)
+                await fetch(cleanScriptUrl, {
                     method: 'POST',
-                    redirect: 'follow',
+                    mode: 'no-cors',
                     headers: {
                         'Content-Type': 'text/plain;charset=utf-8'
                     },
                     body: JSON.stringify(payload)
                 });
-
-                try {
-                    const text = await response.text();
-                    console.log("Google Sheet Response:", text);
-                    if (text && text.includes('<!DOCTYPE html>') && text.includes('Sign in')) {
-                        throw new Error('Google Apps Script ติดหน้าล็อกอิน (กรุณาตั้งค่าสิทธิ์ Deployment เป็น Anyone / ทุกคน)');
-                    }
-                    return text;
-                } catch (readErr) {
-                    if (readErr.message && readErr.message.includes('Google Apps Script')) {
-                        throw readErr;
-                    }
-                    return 'OK';
-                }
+                return 'OK';
             };
 
             // บันทึกผลคะแนนสรุปลง Google Sheet (โหมดแข่งขันสด 6 หลัก)
