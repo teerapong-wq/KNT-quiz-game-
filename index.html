@@ -1019,13 +1019,10 @@
                 }
                 const cleanScriptUrl = googleScriptUrl.trim();
                 
-                // ใช้ mode: 'no-cors' เพื่อให้เบราว์เซอร์ส่งข้อมูลข้ามโดเมนไปที่ Google Apps Script ได้โดยไม่ติดบล็อก CORS (Failed to fetch)
+                // ส่งแบบ no-cors มาตรฐานโดยไม่กำหนด custom headers เพื่อให้ Google Apps Script อ่าน e.postData.contents ได้ตรงรูปแบบที่สุด
                 await fetch(cleanScriptUrl, {
                     method: 'POST',
                     mode: 'no-cors',
-                    headers: {
-                        'Content-Type': 'text/plain;charset=utf-8'
-                    },
                     body: JSON.stringify(payload)
                 });
                 return 'OK';
@@ -1060,9 +1057,8 @@
                         points: Number(q.points) || 1000
                     }));
 
-                    // ล้างอักขระพิเศษเช่น / \ : * ? " < > | ออกจากชื่อไฟล์ ป้องกัน Google Apps Script สร้างไฟล์ไม่สำเร็จ
-                    const safeTitle = `${activeQuiz.title}_${quizMode === 'PRE_TEST' ? 'ก่อนอบรม' : 'หลังอบรม'}`
-                        .replace(/[\/\\:*?"<>|]/g, '-')
+                    const safeTitle = `${activeQuiz.title} [${quizMode === 'PRE_TEST' ? 'ก่อนอบรม' : 'หลังอบรม'} ห้อง ${pinCode}]`
+                        .replace(/[\/\\:*?"<>|]/g, ' ')
                         .trim();
 
                     const payload = {
@@ -1072,15 +1068,20 @@
                         players: sortedPlayers.map(p => {
                             const rawHist = p.answersHistory || {};
                             const normalizedHist = {};
+                            const answersArr = [];
                             cleanQuestions.forEach((_, qIdx) => {
                                 if (rawHist[qIdx] !== undefined && rawHist[qIdx] !== null) {
                                     normalizedHist[qIdx] = Number(rawHist[qIdx]);
+                                    answersArr.push(Number(rawHist[qIdx]));
+                                } else {
+                                    answersArr.push(-1);
                                 }
                             });
                             return {
                                 name: String(p.name || 'ไม่ระบุชื่อ'),
                                 score: Number(p.score) || 0,
-                                playerAnswers: normalizedHist
+                                playerAnswers: normalizedHist,
+                                answers: answersArr
                             };
                         })
                     };
@@ -1231,25 +1232,39 @@
                 setIsSavingResults(true);
                 try {
                     const cleanQuestions = (viewingUntimedResultsQuiz.questions || []).map(q => ({
-                        questionText: q.questionText,
-                        options: q.options || [],
+                        questionText: String(q.questionText || ''),
+                        options: Array.isArray(q.options) ? q.options : [],
                         correctOption: Number(q.correctOption) || 0,
                         points: 1
                     }));
 
-                    const safeTitle = `${viewingUntimedResultsQuiz.title}_สรุปผลสอบไม่จับเวลา_รหัส_${viewingUntimedResultsQuiz.fixedPin}`
-                        .replace(/[\/\\:*?"<>|]/g, '-')
+                    const safeTitle = `${viewingUntimedResultsQuiz.title} [แบบทดสอบไม่จับเวลา รหัส ${viewingUntimedResultsQuiz.fixedPin}]`
+                        .replace(/[\/\\:*?"<>|]/g, ' ')
                         .trim();
 
                     const payload = {
                         action: 'SAVE_RESULTS',
                         quizTitle: safeTitle,
                         questions: cleanQuestions,
-                        players: untimedResultsList.map(r => ({
-                            name: `${r.name} [${r.passed ? 'ผ่าน' : 'ไม่ผ่าน'} ${r.correctCount}/${r.totalCount} ข้อ]`,
-                            score: Number(r.correctCount) || 0,
-                            playerAnswers: r.answersHistory || {}
-                        }))
+                        players: untimedResultsList.map(r => {
+                            const rawHist = r.answersHistory || {};
+                            const normalizedHist = {};
+                            const answersArr = [];
+                            cleanQuestions.forEach((_, qIdx) => {
+                                if (rawHist[qIdx] !== undefined && rawHist[qIdx] !== null) {
+                                    normalizedHist[qIdx] = Number(rawHist[qIdx]);
+                                    answersArr.push(Number(rawHist[qIdx]));
+                                } else {
+                                    answersArr.push(-1);
+                                }
+                            });
+                            return {
+                                name: `${r.name} (${r.passed ? 'ผ่านเกณฑ์' : 'ไม่ผ่านเกณฑ์'} ${r.correctCount}/${r.totalCount} ข้อ)`,
+                                score: Number(r.correctCount) || 0,
+                                playerAnswers: normalizedHist,
+                                answers: answersArr
+                            };
+                        })
                     };
 
                     await sendPayloadToGoogleSheet(payload);
