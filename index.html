@@ -39,9 +39,8 @@
         // 📌 ค่ากำหนดระบบหลัก (ตั้งค่าครั้งเดียวใช้ได้ทุกเครื่อง)
         // ==========================================
         const DEFAULT_FB_URL = "https://knt-quiz-default-rtdb.asia-southeast1.firebasedatabase.app";
-        // ⚠️ นำ Web API Key จาก Firebase Console -> Project Settings มาวางตรงนี้
         const DEFAULT_API_KEY = "AIzaSyDe4xNi-8jOm7Md7hszJy3iwh3_w7_GFrY";
-        const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxp78IZcYI4VKqCjdRIaBQbuQ0uBSa9V9WJ3r21vAw5oRZFFF1oocv2yIK-IRuh2jG1/exec";
+        const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxdOHKRPQEaXxwwc-p_GYd0-_zn1qzd2AXEB9MuoVGXIDytfizDYfzHGlmsmeILhv1giw/exec";
         const WRONG_ANSWER_PENALTY = 400;
         const PLAYER_SESSION_KEY = "knt_quiz_active_player_session";
 
@@ -52,6 +51,7 @@
                 description: 'ทดสอบความเข้าใจนโยบายบริษัทและการทำงานปลอดภัย',
                 fixedPin: '10520',
                 passingScore: 2,
+                standardTimeSeconds: 90,
                 questions: [
                     {
                         id: 'q1',
@@ -149,6 +149,7 @@
 
                 const totalQ = cleanQuestions.length;
                 const defaultPass = totalQ > 0 ? Math.max(1, Math.ceil(totalQ * 0.8)) : 1;
+                const defaultStdSec = totalQ > 0 ? totalQ * 30 : 60;
 
                 return {
                     id: q?.id || `quiz-${Date.now()}-${qIdx}`,
@@ -156,6 +157,7 @@
                     description: q?.description || '',
                     fixedPin: q?.fixedPin ? String(q.fixedPin).replace(/\D/g, '').slice(0, 5) : '',
                     passingScore: q?.passingScore !== undefined ? Number(q.passingScore) : defaultPass,
+                    standardTimeSeconds: Number(q?.standardTimeSeconds) > 0 ? Number(q.standardTimeSeconds) : defaultStdSec,
                     questions: cleanQuestions
                 };
             });
@@ -353,6 +355,8 @@
                                             setSelfPacedIdx(0);
                                             setSelfPacedAnswers({});
                                             setSelfPacedTempChoice(null);
+                                            setSelfPacedStarted(false);
+                                            setSelfPacedStartTime(null);
                                             setSelfPacedResult(null);
                                             setView('SELF_PACED_TEST');
                                             showToast(`🔄 เชื่อมต่อกลับเข้าแบบทดสอบรหัส ${session.pin} แล้ว`, 'success');
@@ -453,6 +457,8 @@
             const [selfPacedIdx, setSelfPacedIdx] = useState(0);
             const [selfPacedAnswers, setSelfPacedAnswers] = useState({});
             const [selfPacedTempChoice, setSelfPacedTempChoice] = useState(null);
+            const [selfPacedStarted, setSelfPacedStarted] = useState(false);
+            const [selfPacedStartTime, setSelfPacedStartTime] = useState(null);
             const [selfPacedResult, setSelfPacedResult] = useState(null);
             const [isSubmittingSelfPaced, setIsSubmittingSelfPaced] = useState(false);
             const [untimedResultsQuiz, setUntimedResultsQuiz] = useState(null);
@@ -568,13 +574,19 @@
                     return;
                 }
                 const questions = untimedResultsQuiz.questions || [];
+                const sortedList = [...untimedResultsList].sort((a, b) => {
+                    const scoreA = a.totalPoints !== undefined ? Number(a.totalPoints) : (Number(a.correctCount) * 300);
+                    const scoreB = b.totalPoints !== undefined ? Number(b.totalPoints) : (Number(b.correctCount) * 300);
+                    return scoreB - scoreA;
+                });
+
                 const headers = ['รายชื่อผู้เข้าร่วมกิจกรรม'];
                 questions.forEach((q, idx) => {
                     headers.push(`ข้อ ${idx + 1}: ${q.questionText || ''}`);
                 });
-                headers.push('คะแนนรวมทั้งหมด', 'จำนวนข้อที่ตอบถูก', 'จำนวนข้อที่ตอบผิด');
+                headers.push('คะแนนรวมทั้งหมด', 'เวลาที่ใช้ (วินาที)', 'เวลามาตรฐาน (วินาที)', 'จำนวนข้อที่ตอบถูก', 'จำนวนข้อที่ตอบผิด');
 
-                const rows = untimedResultsList.map((r) => {
+                const rows = sortedList.map((r) => {
                     const statusLabel = r.passed ? 'ผ่านเกณฑ์' : 'ไม่ผ่านเกณฑ์';
                     const nameWithStatus = `${r.name || 'ไม่ระบุชื่อ'} (${statusLabel} ${r.correctCount}/${r.totalQuestions} ข้อ)`;
                     const qCells = questions.map((q, qIdx) => {
@@ -588,7 +600,16 @@
                             return '- ไม่ได้ตอบ';
                         }
                     });
-                    return [nameWithStatus, ...qCells, r.correctCount, r.correctCount, r.wrongCount];
+                    const finalPts = r.totalPoints !== undefined ? r.totalPoints : Math.max(0, (r.correctCount * 300) - (r.wrongCount * 100));
+                    return [
+                        nameWithStatus,
+                        ...qCells,
+                        finalPts,
+                        r.elapsedSeconds || '-',
+                        r.standardTimeSeconds || untimedResultsQuiz.standardTimeSeconds || '-',
+                        r.correctCount,
+                        r.wrongCount
+                    ];
                 });
 
                 const safeTitle = (untimedResultsQuiz.title || 'Test').replace(/[\/\\:*?"<>|]/g, '-');
@@ -596,16 +617,43 @@
             };
 
             // ==========================================
-            // 📊 ส่งข้อมูลเข้า Google Sheet (ตัวเลือกเสริม)
+            // 📊 ส่งข้อมูลเข้า Google Sheet (ผ่าน Hidden Form ทะลุ Redirect)
             // ==========================================
-            const sendPayloadToGoogleSheet = async (payload) => {
-                const cleanScriptUrl = (googleScriptUrl || "").trim();
-                if (!cleanScriptUrl) throw new Error('ยังไม่ได้ตั้งค่า Google Apps Script URL');
-                await fetch(cleanScriptUrl, {
-                    method: 'POST',
-                    mode: 'no-cors',
-                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify(payload)
+            const sendPayloadToGoogleSheet = (payload) => {
+                return new Promise((resolve, reject) => {
+                    const cleanScriptUrl = (googleScriptUrl || "").trim();
+                    if (!cleanScriptUrl) {
+                        reject(new Error('ยังไม่ได้ตั้งค่า Google Apps Script URL'));
+                        return;
+                    }
+                    const iframeName = `gs_hidden_iframe_${Date.now()}`;
+                    const iframe = document.createElement('iframe');
+                    iframe.name = iframeName;
+                    iframe.style.display = 'none';
+                    document.body.appendChild(iframe);
+
+                    const form = document.createElement('form');
+                    form.method = 'POST';
+                    form.action = cleanScriptUrl;
+                    form.target = iframeName;
+                    form.style.display = 'none';
+
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = 'payload';
+                    input.value = JSON.stringify(payload);
+                    form.appendChild(input);
+
+                    document.body.appendChild(form);
+                    form.submit();
+
+                    setTimeout(() => {
+                        try {
+                            document.body.removeChild(form);
+                            document.body.removeChild(iframe);
+                        } catch (e) {}
+                        resolve();
+                    }, 1500);
                 });
             };
 
@@ -667,15 +715,21 @@
                 setIsSavingResults(true);
                 try {
                     const totalQ = (untimedResultsQuiz.questions || []).length;
-                    const formattedPlayers = untimedResultsList.map(r => {
+                    const sortedList = [...untimedResultsList].sort((a, b) => {
+                        const scoreA = a.totalPoints !== undefined ? Number(a.totalPoints) : (Number(a.correctCount) * 300);
+                        const scoreB = b.totalPoints !== undefined ? Number(b.totalPoints) : (Number(b.correctCount) * 300);
+                        return scoreB - scoreA;
+                    });
+                    const formattedPlayers = sortedList.map(r => {
                         const pAnsMap = {};
                         for (let i = 0; i < totalQ; i++) {
                             const val = r.answers ? r.answers[i] : undefined;
                             pAnsMap[String(i)] = (val !== undefined && val !== null) ? Number(val) : -1;
                         }
+                        const finalPts = r.totalPoints !== undefined ? r.totalPoints : Math.max(0, (r.correctCount * 300) - (r.wrongCount * 100));
                         return {
-                            name: `${r.name} (${r.passed ? 'ผ่านเกณฑ์' : 'ไม่ผ่านเกณฑ์'} ${r.correctCount}/${r.totalQuestions} ข้อ)`,
-                            score: Number(r.correctCount) || 0,
+                            name: `${r.name} (${r.passed ? 'ผ่านเกณฑ์' : 'ไม่ผ่านเกณฑ์'} ${r.correctCount}/${r.totalQuestions} ข้อ | ${r.elapsedSeconds || '-'}วิ)`,
+                            score: Number(finalPts) || 0,
                             playerAnswers: pAnsMap
                         };
                     });
@@ -750,6 +804,7 @@
                     description: '',
                     fixedPin: random5Pin,
                     passingScore: 1,
+                    standardTimeSeconds: 60,
                     questions: [
                         {
                             id: 'q-' + Date.now(),
@@ -784,7 +839,8 @@
                 }
                 const maxQ = editingQuiz.questions.length;
                 const cleanPassingScore = Math.min(maxQ, Math.max(0, Number(editingQuiz.passingScore) || 0));
-                const quizToSave = { ...editingQuiz, passingScore: cleanPassingScore };
+                const cleanStandardSec = Math.max(10, Number(editingQuiz.standardTimeSeconds) || (maxQ * 30));
+                const quizToSave = { ...editingQuiz, passingScore: cleanPassingScore, standardTimeSeconds: cleanStandardSec };
 
                 const exists = quizzes.find(q => q.id === quizToSave.id);
                 let updated;
@@ -992,7 +1048,12 @@
                         const val = snap.val();
                         if (val) {
                             const arr = Object.entries(val).map(([id, item]) => ({ id, ...item }));
-                            arr.sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0));
+                            arr.sort((a, b) => {
+                                const scoreA = a.totalPoints !== undefined ? Number(a.totalPoints) : (Number(a.correctCount) * 300);
+                                const scoreB = b.totalPoints !== undefined ? Number(b.totalPoints) : (Number(b.correctCount) * 300);
+                                if (scoreB !== scoreA) return scoreB - scoreA;
+                                return (b.submittedAt || 0) - (a.submittedAt || 0);
+                            });
                             setUntimedResultsList(arr);
                         } else {
                             setUntimedResultsList([]);
@@ -1170,7 +1231,6 @@
                                 earned = -WRONG_ANSWER_PENALTY;
                             }
                         } else {
-                            // ไม่กดตอบภายในเวลาที่กำหนด -> หักคะแนนเท่ากับตอบผิด (-400 คะแนน)
                             isCorrect = false;
                             earned = -WRONG_ANSWER_PENALTY;
                         }
@@ -1251,7 +1311,7 @@
                 }
 
                 // ----------------------------------------------------
-                // กรณีที่ 1: รหัส 5 หลัก -> โหมดแบบทดสอบไม่จับเวลา (Personal Test)
+                // กรณีที่ 1: รหัส 5 หลัก -> โหมดแบบทดสอบส่วนตัว (Personal Test)
                 // ----------------------------------------------------
                 if (cleanPin.length === 5) {
                     dbRef.current.ref('quizzes').once('value').then((snapshot) => {
@@ -1273,6 +1333,8 @@
                         setSelfPacedIdx(0);
                         setSelfPacedAnswers({});
                         setSelfPacedTempChoice(null);
+                        setSelfPacedStarted(false);
+                        setSelfPacedStartTime(null);
                         setSelfPacedResult(null);
                         savePlayerSession(cleanPin, pId, cleanName, 'UNTIMED');
                         playSound('click');
@@ -1426,6 +1488,25 @@
                 const nowTs = Date.now();
                 const dateStr = new Date(nowTs).toLocaleString('th-TH');
 
+                // คำนวณเวลาที่ใช้จริง (วินาที) เทียบกับเวลามาตรฐานที่ผู้สร้างข้อสอบตั้งไว้
+                const elapsedSeconds = selfPacedStartTime
+                    ? Math.max(1, Math.round((nowTs - selfPacedStartTime) / 1000))
+                    : 1;
+                const standardTimeSec = Math.max(10, Number(selfPacedQuiz.standardTimeSeconds) || (totalQuestions * 30));
+
+                // คะแนนความแม่นยำ: ถูก +300, ผิด -100
+                const accuracyPoints = (correctCount * 300) - (wrongCount * 100);
+
+                // โบนัสความเร็วเทียบกับเวลามาตรฐาน (สูงสุด +300 คะแนน หากทำเสร็จเร็วกว่าเวลามาตรฐานและมีข้อที่ตอบถูก)
+                let timeBonus = 0;
+                if (correctCount > 0 && elapsedSeconds <= standardTimeSec) {
+                    const speedRatio = Math.max(0, (standardTimeSec - elapsedSeconds) / standardTimeSec);
+                    timeBonus = Math.round(speedRatio * 300);
+                }
+
+                // คะแนนรวมทั้งหมด (ต่ำสุดคือ 0)
+                const totalPoints = Math.max(0, accuracyPoints + timeBonus);
+
                 const resultRecord = {
                     playerId: myPlayerId,
                     name: playerName.trim(),
@@ -1437,6 +1518,11 @@
                     totalQuestions,
                     passingScore,
                     passed,
+                    totalPoints,
+                    accuracyPoints,
+                    timeBonus,
+                    elapsedSeconds,
+                    standardTimeSeconds: standardTimeSec,
                     answers: finalAnswersMap,
                     submittedAt: nowTs,
                     submittedAtStr: dateStr
@@ -1929,10 +2015,16 @@
                                                 )}
                                             </div>
                                             {quiz.fixedPin && (
-                                                <div className="flex justify-between items-center text-xs">
-                                                    <span className="text-slate-400">เกณฑ์สอบผ่าน:</span>
-                                                    <span className="font-bold text-emerald-400">{quiz.passingScore} / {quiz.questions?.length || 0} ข้อ</span>
-                                                </div>
+                                                <>
+                                                    <div className="flex justify-between items-center text-xs">
+                                                        <span className="text-slate-400">เกณฑ์สอบผ่าน:</span>
+                                                        <span className="font-bold text-emerald-400">{quiz.passingScore} / {quiz.questions?.length || 0} ข้อ</span>
+                                                    </div>
+                                                    <div className="flex justify-between items-center text-xs">
+                                                        <span className="text-slate-400">เวลามาตรฐาน:</span>
+                                                        <span className="font-bold text-sky-400">{quiz.standardTimeSeconds || ((quiz.questions?.length || 1) * 30)} วินาที</span>
+                                                    </div>
+                                                </>
                                             )}
                                             {quiz.fixedPin && (
                                                 <button 
@@ -2005,7 +2097,9 @@
                                     </span>
                                 </div>
                                 <h1 className="text-2xl md:text-3xl font-bold text-white mt-2">📋 ผลคะแนนสอบไม่จับเวลา</h1>
-                                <p className="text-slate-400 text-sm">ชุดคำถาม: <span className="text-purple-300 font-semibold">{untimedResultsQuiz.title}</span> | เกณฑ์ผ่าน: <span className="text-emerald-400 font-bold">{untimedResultsQuiz.passingScore}/{untimedResultsQuiz.questions?.length || 0} ข้อ</span></p>
+                                <p className="text-slate-400 text-sm">
+                                    ชุดคำถาม: <span className="text-purple-300 font-semibold">{untimedResultsQuiz.title}</span> | เกณฑ์ผ่าน: <span className="text-emerald-400 font-bold">{untimedResultsQuiz.passingScore}/{untimedResultsQuiz.questions?.length || 0} ข้อ</span> | เวลามาตรฐาน: <span className="text-sky-400 font-bold">{untimedResultsQuiz.standardTimeSeconds || ((untimedResultsQuiz.questions?.length || 1) * 30)} วิ</span>
+                                </p>
                             </div>
                             <div className="flex flex-wrap gap-2">
                                 <button 
@@ -2044,7 +2138,9 @@
                                         <tr className="bg-slate-900/90 text-slate-300 text-xs uppercase border-b border-slate-700">
                                             <th className="py-3.5 px-4">#</th>
                                             <th className="py-3.5 px-4">ชื่อพนักงาน</th>
-                                            <th className="py-3.5 px-4 text-center">คะแนนที่ได้</th>
+                                            <th className="py-3.5 px-4 text-center">คะแนนรวม</th>
+                                            <th className="py-3.5 px-4 text-center">ตอบถูก</th>
+                                            <th className="py-3.5 px-4 text-center">เวลาที่ใช้</th>
                                             <th className="py-3.5 px-4 text-center">ผลการประเมิน</th>
                                             <th className="py-3.5 px-4 text-right">วัน-เวลาที่ส่ง</th>
                                         </tr>
@@ -2052,34 +2148,43 @@
                                     <tbody className="divide-y divide-slate-700/60 text-sm">
                                         {untimedResultsList.length === 0 ? (
                                             <tr>
-                                                <td colSpan="5" className="py-10 text-center text-slate-400">
+                                                <td colSpan="7" className="py-10 text-center text-slate-400">
                                                     ยังไม่มีผู้เข้าทำแบบทดสอบในรหัส {untimedResultsQuiz.fixedPin}
                                                 </td>
                                             </tr>
                                         ) : (
-                                            untimedResultsList.map((r, idx) => (
-                                                <tr key={r.id || idx} className="hover:bg-slate-700/30 transition">
-                                                    <td className="py-3.5 px-4 text-slate-400 font-mono">{idx + 1}</td>
-                                                    <td className="py-3.5 px-4 font-bold text-white">{r.name}</td>
-                                                    <td className="py-3.5 px-4 text-center font-black text-amber-400">
-                                                        {r.correctCount} / {r.totalQuestions} ข้อ
-                                                    </td>
-                                                    <td className="py-3.5 px-4 text-center">
-                                                        {r.passed ? (
-                                                            <span className="inline-block bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-3 py-1 rounded-full text-xs font-bold">
-                                                                ✅ ผ่านเกณฑ์
-                                                            </span>
-                                                        ) : (
-                                                            <span className="inline-block bg-red-500/20 text-red-300 border border-red-500/40 px-3 py-1 rounded-full text-xs font-bold">
-                                                                ❌ ไม่ผ่านเกณฑ์
-                                                            </span>
-                                                        )}
-                                                    </td>
-                                                    <td className="py-3.5 px-4 text-right text-xs text-slate-400">
-                                                        {r.submittedAtStr || '-'}
-                                                    </td>
-                                                </tr>
-                                            ))
+                                            untimedResultsList.map((r, idx) => {
+                                                const displayPts = r.totalPoints !== undefined ? r.totalPoints : Math.max(0, (r.correctCount * 300) - (r.wrongCount * 100));
+                                                return (
+                                                    <tr key={r.id || idx} className="hover:bg-slate-700/30 transition">
+                                                        <td className="py-3.5 px-4 text-slate-400 font-mono">{idx + 1}</td>
+                                                        <td className="py-3.5 px-4 font-bold text-white">{r.name}</td>
+                                                        <td className="py-3.5 px-4 text-center font-black text-yellow-400 text-base">
+                                                            {displayPts}
+                                                        </td>
+                                                        <td className="py-3.5 px-4 text-center font-bold text-amber-400">
+                                                            {r.correctCount} / {r.totalQuestions} ข้อ
+                                                        </td>
+                                                        <td className="py-3.5 px-4 text-center text-xs text-sky-300 font-semibold">
+                                                            {r.elapsedSeconds ? `${r.elapsedSeconds} วิ` : '-'}
+                                                        </td>
+                                                        <td className="py-3.5 px-4 text-center">
+                                                            {r.passed ? (
+                                                                <span className="inline-block bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-3 py-1 rounded-full text-xs font-bold">
+                                                                    ✅ ผ่านเกณฑ์
+                                                                </span>
+                                                            ) : (
+                                                                <span className="inline-block bg-red-500/20 text-red-300 border border-red-500/40 px-3 py-1 rounded-full text-xs font-bold">
+                                                                    ❌ ไม่ผ่านเกณฑ์
+                                                                </span>
+                                                            )}
+                                                        </td>
+                                                        <td className="py-3.5 px-4 text-right text-xs text-slate-400">
+                                                            {r.submittedAtStr || '-'}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
                                         )}
                                     </tbody>
                                 </table>
@@ -2139,7 +2244,7 @@
                                 <div className="flex items-center gap-2 text-amber-300 font-bold text-sm">
                                     <span>📝 ตั้งค่าโหมดแบบทดสอบไม่จับเวลา (Personal Test - รหัส 5 หลัก)</span>
                                 </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                     <div>
                                         <label className="block text-xs text-slate-300 mb-1">รหัสห้องคงที่ 5 หลัก (Fixed PIN)</label>
                                         <div className="flex gap-2">
@@ -2155,13 +2260,13 @@
                                                 type="button"
                                                 onClick={() => setEditingQuiz({...editingQuiz, fixedPin: Math.floor(10000 + Math.random() * 90000).toString()})}
                                                 className="bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200">
-                                                🎲 สุ่ม 5 หลัก
+                                                🎲 สุ่ม
                                             </button>
                                         </div>
                                     </div>
                                     <div>
                                         <label className="block text-xs text-slate-300 mb-1">
-                                            เกณฑ์สอบผ่าน (ต้องตอบถูกอย่างน้อยกี่ข้อ จาก {editingQuiz.questions.length} ข้อ)
+                                            เกณฑ์สอบผ่าน (ถูกอย่างน้อย / {editingQuiz.questions.length} ข้อ)
                                         </label>
                                         <input 
                                             type="number"
@@ -2172,7 +2277,23 @@
                                             className="w-full bg-slate-950 border border-emerald-500/40 rounded-xl p-2.5 text-center font-black text-emerald-400 focus:outline-none focus:border-emerald-400"
                                         />
                                     </div>
+                                    <div>
+                                        <label className="block text-xs text-slate-300 mb-1">
+                                            ⏱️ เวลามาตรฐานทั้งชุด (วินาที)
+                                        </label>
+                                        <input 
+                                            type="number"
+                                            min="10"
+                                            max="7200"
+                                            value={editingQuiz.standardTimeSeconds !== undefined ? editingQuiz.standardTimeSeconds : (editingQuiz.questions.length * 30)}
+                                            onChange={(e) => setEditingQuiz({...editingQuiz, standardTimeSeconds: Number(e.target.value)})}
+                                            className="w-full bg-slate-950 border border-sky-500/40 rounded-xl p-2.5 text-center font-black text-sky-400 focus:outline-none focus:border-sky-400"
+                                        />
+                                    </div>
                                 </div>
+                                <p className="text-[11px] text-slate-400">
+                                    * เวลามาตรฐานจะถูกซ่อนไว้ไม่แสดงระหว่างผู้สอบทำข้อสอบ ใช้สำหรับคำนวณโบนัสความเร็วร่วมกับคะแนนความแม่นยำ (ถูก +300 / ผิด -100 ต่ำสุด 0)
+                                </p>
                             </div>
 
                             {/* ช่องระบุจำนวนข้อคำถามทั้งหมดได้ทันที */}
@@ -2740,6 +2861,57 @@
                 const questions = selfPacedQuiz.questions || [];
                 const totalQ = questions.length;
 
+                // หน้าจอเตรียมพร้อมก่อนเริ่มทำข้อสอบ (กดปุ่มเริ่มทำข้อสอบเพื่อเริ่มนับเวลาแอบซ่อน)
+                if (!selfPacedStarted && !selfPacedResult) {
+                    return (
+                        <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 text-white">
+                            {renderGlobalModals()}
+                            <div className="w-full max-w-lg bg-slate-900/95 border border-slate-800 rounded-3xl p-8 shadow-2xl text-center space-y-6">
+                                <div className="text-5xl">📋</div>
+                                <div className="space-y-1">
+                                    <span className="inline-block bg-amber-500/20 text-amber-300 border border-amber-500/40 px-3 py-1 rounded-full text-xs font-bold mb-2">
+                                        รหัสแบบทดสอบ: {joinedPin}
+                                    </span>
+                                    <h2 className="text-2xl md:text-3xl font-black text-white">{selfPacedQuiz.title}</h2>
+                                    <p className="text-slate-400 text-sm">
+                                        ผู้เข้าสอบ: <b className="text-emerald-400">{playerName}</b>
+                                    </p>
+                                </div>
+
+                                <div className="bg-slate-950/90 border border-slate-800 rounded-2xl p-4 text-left text-xs text-slate-300 space-y-2">
+                                    <div className="font-bold text-amber-300 text-sm">📌 รายละเอียดและกติกาการคิดคะแนน:</div>
+                                    <div>• จำนวนข้อสอบทั้งหมด <b className="text-white">{totalQ} ข้อ</b> (เกณฑ์สอบผ่าน <b className="text-emerald-400">{selfPacedQuiz.passingScore || 1} ข้อ</b>)</div>
+                                    <div>• ตอบถูกได้รับ <b className="text-emerald-400">+300 คะแนน</b> / ตอบผิดหัก <b className="text-red-400">-100 คะแนน</b> (คะแนนรวมต่ำสุด 0)</div>
+                                    <div>• เมื่อกดปุ่ม <b>"เริ่มทำข้อสอบ"</b> ระบบจะบันทึกเวลาที่ใช้ทำจริงจนส่งข้อสุดท้ายเพื่อคำนวณโบนัสความเร็ว</div>
+                                </div>
+
+                                <div className="flex gap-3 pt-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            clearPlayerSession();
+                                            setSelfPacedQuiz(null);
+                                            setView('HOME');
+                                        }}
+                                        className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold py-3.5 rounded-2xl transition">
+                                        ยกเลิก
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            playSound('click');
+                                            setSelfPacedStartTime(Date.now());
+                                            setSelfPacedStarted(true);
+                                        }}
+                                        className="flex-[2] bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-lg py-3.5 rounded-2xl shadow-xl transition transform active:scale-95">
+                                        🚀 เริ่มทำข้อสอบ
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                }
+
                 if (selfPacedResult) {
                     return (
                         <div className="min-h-screen flex flex-col items-center p-4 md:p-8 bg-slate-950 text-white">
@@ -2754,17 +2926,32 @@
                                         ผู้เข้าสอบ: <b className="text-white">{selfPacedResult.name}</b> | ชุดข้อสอบ: <b className="text-purple-300">{selfPacedResult.quizTitle}</b>
                                     </p>
 
-                                    <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 grid grid-cols-2 gap-4 max-w-md mx-auto">
+                                    <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-xl mx-auto">
                                         <div>
-                                            <div className="text-xs text-slate-400">คะแนนที่ได้</div>
-                                            <div className="text-3xl font-black text-amber-400 mt-1">
-                                                {selfPacedResult.correctCount} / {selfPacedResult.totalQuestions}
+                                            <div className="text-xs text-amber-300 font-bold">🏆 คะแนนรวมสุทธิ</div>
+                                            <div className="text-3xl font-black text-yellow-400 mt-1">
+                                                {selfPacedResult.totalPoints ?? 0}
+                                            </div>
+                                            <div className="text-[10px] text-slate-400 mt-0.5">
+                                                ความแม่นยำ {selfPacedResult.accuracyPoints ?? 0} + โบนัสเวลา {selfPacedResult.timeBonus ?? 0}
                                             </div>
                                         </div>
                                         <div>
-                                            <div className="text-xs text-slate-400">เกณฑ์ผ่านขั้นต่ำ</div>
+                                            <div className="text-xs text-slate-400">ตอบถูก / เกณฑ์ผ่าน</div>
                                             <div className="text-3xl font-black text-emerald-400 mt-1">
-                                                {selfPacedResult.passingScore} ข้อ
+                                                {selfPacedResult.correctCount} / {selfPacedResult.totalQuestions}
+                                            </div>
+                                            <div className="text-[10px] text-slate-400 mt-0.5">
+                                                เกณฑ์ผ่านขั้นต่ำ {selfPacedResult.passingScore} ข้อ
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-xs text-slate-400">⏱️ เวลาที่ใช้ทำ</div>
+                                            <div className="text-3xl font-black text-sky-400 mt-1">
+                                                {selfPacedResult.elapsedSeconds ?? '-'} วิ
+                                            </div>
+                                            <div className="text-[10px] text-slate-400 mt-0.5">
+                                                มาตรฐาน {selfPacedResult.standardTimeSeconds ?? '-'} วิ
                                             </div>
                                         </div>
                                     </div>
@@ -2801,6 +2988,8 @@
                                                 setSelfPacedIdx(0);
                                                 setSelfPacedAnswers({});
                                                 setSelfPacedTempChoice(null);
+                                                setSelfPacedStarted(false);
+                                                setSelfPacedStartTime(null);
                                                 setSelfPacedResult(null);
                                                 savePlayerSession(joinedPin, newId, playerName, 'UNTIMED');
                                             }}
@@ -2813,6 +3002,8 @@
                                             clearPlayerSession();
                                             setSelfPacedResult(null);
                                             setSelfPacedQuiz(null);
+                                            setSelfPacedStarted(false);
+                                            setSelfPacedStartTime(null);
                                             setView('HOME');
                                         }}
                                         className="flex-1 bg-purple-600 hover:bg-purple-500 text-white font-bold py-3.5 rounded-2xl shadow-lg transition">
@@ -2832,7 +3023,7 @@
                         {renderGlobalModals()}
                         <div className="max-w-3xl w-full mx-auto flex justify-between items-center bg-slate-900 border border-slate-800 px-4 py-3 rounded-2xl">
                             <div>
-                                <div className="text-xs text-amber-400 font-bold">📝 แบบทดสอบไม่จับเวลา (รหัส {joinedPin})</div>
+                                <div className="text-xs text-amber-400 font-bold">📝 แบบทดสอบวัดผลรายบุคคล (รหัส {joinedPin})</div>
                                 <div className="text-sm font-bold text-white truncate max-w-[200px] sm:max-w-xs">{selfPacedQuiz.title}</div>
                             </div>
                             <div className="text-right">
