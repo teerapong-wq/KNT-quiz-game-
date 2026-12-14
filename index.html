@@ -1060,12 +1060,17 @@
                         points: Number(q.points) || 1000
                     }));
 
+                    // ล้างอักขระพิเศษเช่น / \ : * ? " < > | ออกจากชื่อไฟล์ ป้องกัน Google Apps Script สร้างไฟล์ไม่สำเร็จ
+                    const safeTitle = `${activeQuiz.title}_${quizMode === 'PRE_TEST' ? 'ก่อนอบรม' : 'หลังอบรม'}`
+                        .replace(/[\/\\:*?"<>|]/g, '-')
+                        .trim();
+
                     const payload = {
                         action: 'SAVE_RESULTS',
-                        quizTitle: `${activeQuiz.title} (${quizMode === 'PRE_TEST' ? 'ก่อนอบรม' : 'หลังอบรม'})`,
+                        quizTitle: safeTitle,
                         questions: cleanQuestions,
                         players: sortedPlayers.map(p => ({
-                            name: p.name || 'ไม่ระบุชื่อ',
+                            name: String(p.name || 'ไม่ระบุชื่อ'),
                             score: Number(p.score) || 0,
                             playerAnswers: p.answersHistory || {}
                         }))
@@ -1084,6 +1089,120 @@
                 }
             };
 
+            // 📥 ดาวน์โหลดผลคะแนนโหมดสด (6 หลัก) เป็นไฟล์ CSV (เปิดใน Excel ภาษาไทยไม่เพี้ยน)
+            const handleExportLiveCSV = async () => {
+                if (!activeQuiz) return;
+                let latestPlayers = players;
+                if (dbRef.current && pinCode) {
+                    try {
+                        const snap = await dbRef.current.ref('rooms/' + pinCode + '/players').once('value');
+                        const val = snap.val();
+                        if (val) latestPlayers = Object.keys(val).map(id => ({ id, ...val[id] }));
+                    } catch (e) {}
+                }
+
+                if (!latestPlayers || latestPlayers.length === 0) {
+                    return showToast('⚠️ ไม่พบรายชื่อผู้เล่นให้ดาวน์โหลด', 'error');
+                }
+
+                const sorted = [...latestPlayers].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+                const questions = activeQuiz.questions || [];
+
+                const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+                const headers = [
+                    'อันดับ',
+                    'ชื่อพนักงาน',
+                    'คะแนนรวม',
+                    'จำนวนข้อที่ถูก',
+                    ...questions.map((_, i) => `ข้อ ${i + 1}`)
+                ];
+
+                const rows = sorted.map((p, idx) => {
+                    const ansHist = p.answersHistory || {};
+                    let correctCnt = 0;
+                    const qCols = questions.map((q, qIdx) => {
+                        const chosen = ansHist[qIdx];
+                        if (chosen === undefined || chosen === null) return 'ไม่ตอบ';
+                        const isRight = Number(chosen) === Number(q.correctOption);
+                        if (isRight) correctCnt++;
+                        const optLabel = q.options?.[chosen] || `ตัวเลือก ${Number(chosen) + 1}`;
+                        return `${isRight ? 'ถูก' : 'ผิด'} (${optLabel})`;
+                    });
+                    return [
+                        idx + 1,
+                        p.name || 'ไม่ระบุชื่อ',
+                        Number(p.score) || 0,
+                        `${correctCnt}/${questions.length}`,
+                        ...qCols
+                    ].map(escapeCsv).join(',');
+                });
+
+                const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\n');
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                const safeFileName = `${activeQuiz.title}_${quizMode === 'PRE_TEST' ? 'ก่อนอบรม' : 'หลังอบรม'}`
+                    .replace(/[\/\\:*?"<>|]/g, '-');
+                link.href = url;
+                link.download = `ผลคะแนน_${safeFileName}_${Date.now()}.csv`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                URL.revokeObjectURL(url);
+                showToast('📥 ดาวน์โหลดไฟล์ CSV เรียบร้อยแล้ว!', 'success');
+            };
+
+            // 📥 ดาวน์โหลดผลสอบโหมดไม่จับเวลา (5 หลัก) เป็นไฟล์ CSV
+            const handleExportUntimedCSV = () => {
+                if (!viewingUntimedResultsQuiz || untimedResultsList.length === 0) {
+                    return showToast('⚠️ ยังไม่มีรายชื่อผู้เข้าสอบให้ดาวน์โหลด', 'error');
+                }
+                const questions = viewingUntimedResultsQuiz.questions || [];
+                const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+                const headers = [
+                    'ลำดับ',
+                    'ชื่อพนักงาน',
+                    'คะแนนที่ได้',
+                    'เต็ม',
+                    'ผลการประเมิน',
+                    'วัน-เวลาที่ส่ง',
+                    ...questions.map((_, i) => `ข้อ ${i + 1}`)
+                ];
+
+                const rows = untimedResultsList.map((r, idx) => {
+                    const ansHist = r.answersHistory || {};
+                    const qCols = questions.map((q, qIdx) => {
+                        const chosen = ansHist[qIdx];
+                        if (chosen === undefined || chosen === null) return 'ไม่ตอบ';
+                        const isRight = Number(chosen) === Number(q.correctOption);
+                        const optLabel = q.options?.[chosen] || `ตัวเลือก ${Number(chosen) + 1}`;
+                        return `${isRight ? 'ถูก' : 'ผิด'} (${optLabel})`;
+                    });
+                    return [
+                        idx + 1,
+                        r.name || 'ไม่ระบุชื่อ',
+                        r.correctCount || 0,
+                        r.totalCount || questions.length,
+                        r.passed ? 'ผ่านเกณฑ์' : 'ไม่ผ่านเกณฑ์',
+                        r.submittedAt ? new Date(r.submittedAt).toLocaleString('th-TH') : '-',
+                        ...qCols
+                    ].map(escapeCsv).join(',');
+                });
+
+                const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\n');
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                const safeFileName = viewingUntimedResultsQuiz.title.replace(/[\/\\:*?"<>|]/g, '-');
+                link.href = url;
+                link.download = `ผลสอบไม่จับเวลา_${safeFileName}_${Date.now()}.csv`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                URL.revokeObjectURL(url);
+                showToast('📥 ดาวน์โหลดไฟล์ CSV เรียบร้อยแล้ว!', 'success');
+            };
+
             // ส่งออกผลสอบทั้งหมดของโหมด 5 หลักเข้า Google Sheet ทีเดียว (ปุ่มสำหรับแอดมิน)
             const handleExportUntimedToGoogleSheet = async () => {
                 if (!viewingUntimedResultsQuiz || untimedResultsList.length === 0) {
@@ -1098,9 +1217,13 @@
                         points: 1
                     }));
 
+                    const safeTitle = `${viewingUntimedResultsQuiz.title}_สรุปผลสอบไม่จับเวลา_รหัส_${viewingUntimedResultsQuiz.fixedPin}`
+                        .replace(/[\/\\:*?"<>|]/g, '-')
+                        .trim();
+
                     const payload = {
                         action: 'SAVE_RESULTS',
-                        quizTitle: `${viewingUntimedResultsQuiz.title} [สรุปผลสอบไม่จับเวลา รหัส ${viewingUntimedResultsQuiz.fixedPin}]`,
+                        quizTitle: safeTitle,
                         questions: cleanQuestions,
                         players: untimedResultsList.map(r => ({
                             name: `${r.name} [${r.passed ? 'ผ่าน' : 'ไม่ผ่าน'} ${r.correctCount}/${r.totalCount} ข้อ]`,
@@ -1639,95 +1762,86 @@
                                     </div>
                                     <div className="flex flex-wrap gap-2">
                                         <button 
-                                            onClick={handleExportBackup}
-                                            className="bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold px-3 py-2 rounded-xl text-xs flex items-center gap-1">
-                                            📥 สำรองไฟล์ (Export JSON)
+                                            onClick={() => setShowImportModal(true)}
+                                            className="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg text-xs">
+                                            📤 นำเข้า JSON
                                         </button>
                                         <button 
-                                            onClick={() => setShowImportModal(true)}
-                                            className="bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold px-3 py-2 rounded-xl text-xs flex items-center gap-1">
-                                            📤 นำเข้าไฟล์ (Import JSON)
+                                            onClick={handleExportBackup}
+                                            className="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg text-xs">
+                                            📥 สำรองข้อมูล (Backup)
                                         </button>
                                         <button 
                                             onClick={handleCreateNewQuiz}
-                                            className="bg-green-600 hover:bg-green-500 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1">
+                                            className="bg-purple-600 hover:bg-purple-500 font-bold px-4 py-1.5 rounded-lg text-xs">
                                             ➕ สร้างชุดคำถามใหม่
                                         </button>
                                     </div>
                                 </div>
 
                                 {firebasePermissionError && (
-                                    <div className="bg-amber-950/80 border border-amber-500/80 p-4 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-3 text-amber-200 text-xs shadow-lg">
-                                        <div className="flex items-center gap-3">
-                                            <span className="text-2xl">⚠️</span>
-                                            <div>
-                                                <strong className="text-amber-300 font-bold block mb-0.5">Firebase Permission Denied (ไม่มีสิทธิ์เขียนข้อมูล):</strong>
-                                                <span>กรุณาตรวจสอบว่าได้เข้าสู่ระบบด้วยอีเมลแอดมินที่ได้รับอนุญาตใน Firebase Rules แล้ว</span>
-                                            </div>
-                                        </div>
-                                        <a 
-                                            href="https://console.firebase.google.com/" 
-                                            target="_blank" 
-                                            rel="noreferrer"
-                                            className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2 rounded-xl shrink-0 text-center transition">
-                                            ไปที่ Firebase Console ➔
-                                        </a>
+                                    <div className="bg-amber-950/80 border border-amber-500/60 rounded-2xl p-4 text-xs text-amber-200 space-y-1">
+                                        <div className="font-bold text-amber-400">⚠️ แจ้งเตือนสิทธิ์การเข้าถึงฐานข้อมูล (Firebase Rules):</div>
+                                        <p>ขณะนี้บันทึกได้เฉพาะบนเครื่องนี้เท่านั้น เนื่องจากติดสิทธิ์ <code>PERMISSION_DENIED</code> กรุณาอัปเดต Firebase Realtime Database Rules ให้เป็น <code>"auth != null"</code></p>
                                     </div>
                                 )}
 
-                                <div className="space-y-4">
-                                    {quizzes.map((q) => (
-                                        <div key={q.id} className="bg-slate-800 border border-slate-700 p-5 rounded-2xl flex flex-col md:flex-row justify-between md:items-center gap-4">
-                                            <div className="space-y-1.5">
-                                                <h3 className="text-lg font-bold text-white">{q.title}</h3>
-                                                <p className="text-slate-400 text-sm">{q.description}</p>
-                                                <div className="flex flex-wrap items-center gap-2 pt-1">
-                                                    <span className="bg-slate-700 text-purple-300 text-xs px-2.5 py-0.5 rounded-full font-semibold">
-                                                        มีคำถาม {(q.questions || []).length} ข้อ
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {quizzes.map(q => (
+                                        <div key={q.id} className="bg-slate-800 border border-slate-700 p-5 rounded-2xl flex flex-col justify-between space-y-4">
+                                            <div>
+                                                <div className="flex justify-between items-start gap-2">
+                                                    <h3 className="font-bold text-lg text-white">{q.title}</h3>
+                                                    <button 
+                                                        onClick={() => handleDeleteQuiz(q.id)}
+                                                        className="text-red-400 hover:text-red-300 text-xs px-2 py-1 rounded bg-red-950/50 shrink-0">
+                                                        ลบ
+                                                    </button>
+                                                </div>
+                                                <p className="text-xs text-slate-400 mt-1">{q.description}</p>
+                                                <div className="flex flex-wrap items-center gap-2 mt-3">
+                                                    <span className="inline-block text-xs bg-purple-500/20 text-purple-300 px-2.5 py-1 rounded-full">
+                                                        จำนวน {(q.questions || []).length} ข้อ
                                                     </span>
-                                                    {q.fixedPin ? (
-                                                        <span className="bg-teal-950/90 text-teal-300 border border-teal-500/40 text-xs px-2.5 py-0.5 rounded-full font-bold">
-                                                            ⏱️ ไม่จับเวลา รหัส: <strong className="text-yellow-300 tracking-wider">{q.fixedPin}</strong> (ผ่าน {q.passingScore || 1}/{(q.questions || []).length} ข้อ)
-                                                        </span>
-                                                    ) : (
-                                                        <span className="bg-slate-900 text-slate-500 border border-slate-700 text-xs px-2.5 py-0.5 rounded-full">
-                                                            ยังไม่ตั้งรหัส 5 หลัก
+                                                    {q.fixedPin && (
+                                                        <span className="inline-block text-xs bg-teal-500/20 text-teal-300 border border-teal-500/30 px-2.5 py-1 rounded-full">
+                                                            ⏱️ ไม่จับเวลา PIN: <strong>{q.fixedPin}</strong> (ผ่าน {q.passingScore || 1} ข้อ)
                                                         </span>
                                                     )}
                                                 </div>
                                             </div>
-                                            <div className="flex flex-wrap gap-2">
-                                                <button 
-                                                    onClick={() => startHostLobby(q, 'PRE_TEST')}
-                                                    className="bg-amber-600 hover:bg-amber-500 text-xs font-bold px-3 py-2 rounded-lg">
-                                                    📝 ก่อนอบรม
-                                                </button>
-                                                <button 
-                                                    onClick={() => startHostLobby(q, 'POST_TEST')}
-                                                    className="bg-purple-600 hover:bg-purple-500 text-xs font-bold px-3 py-2 rounded-lg">
-                                                    🎯 หลังอบรม
-                                                </button>
-                                                <button 
-                                                    onClick={() => {
-                                                        setViewingUntimedResultsQuiz(q);
-                                                        setView('ADMIN_UNTIMED_RESULTS');
-                                                    }}
-                                                    className="bg-teal-600 hover:bg-teal-500 text-xs font-bold px-3 py-2 rounded-lg">
-                                                    📋 ผลสอบ 5 หลัก
-                                                </button>
-                                                <button 
-                                                    onClick={() => {
-                                                        setEditingQuiz(q);
-                                                        setView('ADMIN_QUIZ_EDIT');
-                                                    }}
-                                                    className="bg-slate-700 hover:bg-slate-600 text-xs font-bold px-3 py-2 rounded-lg border border-slate-600">
-                                                    ✏️ แก้ไข
-                                                </button>
-                                                <button 
-                                                    onClick={() => handleDeleteQuiz(q.id)}
-                                                    className="bg-red-600/80 hover:bg-red-600 text-xs font-bold px-3 py-2 rounded-lg">
-                                                    🗑️ ลบ
-                                                </button>
+
+                                            <div className="space-y-2 pt-2 border-t border-slate-700/70">
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    <button 
+                                                        onClick={() => {
+                                                            setEditingQuiz(q);
+                                                            setView('ADMIN_QUIZ_EDIT');
+                                                        }}
+                                                        className="bg-slate-700 hover:bg-slate-600 py-2 rounded-lg text-xs font-semibold">
+                                                        ✏️ แก้ไขข้อสอบ
+                                                    </button>
+                                                    <button 
+                                                        onClick={() => {
+                                                            setViewingUntimedResultsQuiz(q);
+                                                            setView('ADMIN_UNTIMED_RESULTS');
+                                                        }}
+                                                        className="bg-teal-700 hover:bg-teal-600 py-2 rounded-lg text-xs font-bold text-white">
+                                                        📋 ผลสอบ 5 หลัก
+                                                    </button>
+                                                </div>
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    <button 
+                                                        onClick={() => startHostLobby(q, 'PRE_TEST')}
+                                                        className="bg-amber-600 hover:bg-amber-500 py-2 rounded-lg text-xs font-bold text-white">
+                                                        📝 ก่อนอบรม (สด)
+                                                    </button>
+                                                    <button 
+                                                        onClick={() => startHostLobby(q, 'POST_TEST')}
+                                                        className="bg-purple-600 hover:bg-purple-500 py-2 rounded-lg text-xs font-bold text-white">
+                                                        🎯 หลังอบรม (สด)
+                                                    </button>
+                                                </div>
                                             </div>
                                         </div>
                                     ))}
@@ -1735,7 +1849,7 @@
                             </div>
                         )}
 
-                        {/* 3.5 หน้าดูผลสอบของโหมดไม่จับเวลา 5 หลัก */}
+                        {/* 3.5 หน้าดูผลสอบโหมดไม่จับเวลา (รหัส 5 หลัก) ADMIN UNTIMED RESULTS */}
                         {view === 'ADMIN_UNTIMED_RESULTS' && isAdminAuth && viewingUntimedResultsQuiz && (
                             <div className="max-w-4xl mx-auto space-y-6">
                                 <div className="flex flex-wrap justify-between items-center gap-3 border-b border-slate-800 pb-4">
@@ -1750,7 +1864,13 @@
                                             ชุดคำถาม: <strong className="text-white">{viewingUntimedResultsQuiz.title}</strong> • รหัส 5 หลัก: <strong className="text-yellow-400">{viewingUntimedResultsQuiz.fixedPin || '-'}</strong> • เกณฑ์ผ่าน: <strong className="text-emerald-400">{viewingUntimedResultsQuiz.passingScore || 1}/{(viewingUntimedResultsQuiz.questions || []).length} ข้อ</strong>
                                         </p>
                                     </div>
-                                    <div className="flex gap-2">
+                                    <div className="flex flex-wrap gap-2">
+                                        <button 
+                                            onClick={handleExportUntimedCSV}
+                                            disabled={untimedResultsList.length === 0}
+                                            className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3 py-1.5 rounded-lg text-xs font-bold">
+                                            📥 Export CSV
+                                        </button>
                                         <button 
                                             onClick={handleExportUntimedToGoogleSheet}
                                             disabled={isSavingResults || untimedResultsList.length === 0}
@@ -2453,12 +2573,17 @@
                                                     idx === 0 ? 'bg-yellow-500/20 text-yellow-300 border border-yellow-500/40 text-lg' : 'bg-slate-900 text-slate-300'
                                                 }`}>
                                                     <span>#{idx+1} {p.name}</span>
-                                                    <span>{p.score || 0} คะแนน</span>
+                                                    <span className="text-yellow-400">{p.score || 0} คะแนน</span>
                                                 </div>
                                             ))}
                                         </div>
 
-                                        <div className="flex justify-center gap-3">
+                                        <div className="flex flex-wrap justify-center gap-3">
+                                            <button 
+                                                onClick={handleExportLiveCSV}
+                                                className="bg-blue-600 hover:bg-blue-500 font-bold px-5 py-3 rounded-xl text-sm flex items-center gap-2 shadow-lg">
+                                                📥 ดาวน์โหลด CSV (Excel)
+                                            </button>
                                             <button 
                                                 onClick={() => handleSaveResultsToGoogleDrive()}
                                                 disabled={isSavingResults}
