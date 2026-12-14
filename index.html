@@ -496,6 +496,121 @@
             ];
 
             // ==========================================
+            // 📥 ฟังก์ชันดาวน์โหลดผลคะแนนเป็นไฟล์ CSV (รองรับ Excel ภาษาไทย 100%)
+            // ==========================================
+            const downloadCsvFile = (filename, headers, rows) => {
+                try {
+                    const escapeCell = (val) => {
+                        const str = val === null || val === undefined ? '' : String(val);
+                        if (str.startsWith('="')) return str;
+                        return `"${str.replace(/"/g, '""')}"`;
+                    };
+                    const csvLines = [
+                        headers.map(escapeCell).join(','),
+                        ...rows.map(row => row.map(escapeCell).join(','))
+                    ];
+                    const csvContent = '\uFEFF' + csvLines.join('\r\n');
+                    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.setAttribute('download', filename.endsWith('.csv') ? filename : `${filename}.csv`);
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    URL.revokeObjectURL(url);
+                    showToast('📥 ดาวน์โหลดไฟล์ CSV สำเร็จ!', 'success');
+                } catch (err) {
+                    showToast('เกิดข้อผิดพลาดในการสร้างไฟล์ CSV', 'error');
+                }
+            };
+
+            const handleExportLiveGameCsv = () => {
+                if (!activeQuiz || !players || players.length === 0) {
+                    showToast('ไม่พบข้อมูลผู้เล่นสำหรับส่งออก CSV', 'error');
+                    return;
+                }
+                const questions = activeQuiz.questions || [];
+                const sortedPlayers = [...players].sort((a, b) => (b.score || 0) - (a.score || 0));
+                const modeLabel = quizMode === 'PRE_TEST' ? 'ก่อนอบรม' : 'หลังอบรม';
+
+                const headers = ['รายชื่อผู้เข้าร่วมกิจกรรม'];
+                questions.forEach((q, idx) => {
+                    headers.push(`ข้อ ${idx + 1}: ${q.questionText || ''}`);
+                });
+                headers.push('คะแนนรวมทั้งหมด', 'จำนวนข้อที่ตอบถูก', 'จำนวนข้อที่ตอบผิด');
+
+                const rows = sortedPlayers.map((p) => {
+                    let correctCount = 0;
+                    let wrongCount = 0;
+                    const qCells = questions.map((q, qIdx) => {
+                        const ans = p.answersHistory ? p.answersHistory[qIdx] : null;
+                        if (ans !== null && ans !== undefined && Number(ans) >= 0) {
+                            const ansIdx = Number(ans);
+                            const isCorrect = ansIdx === Number(q.correctOption);
+                            const optText = q.options && q.options[ansIdx] ? q.options[ansIdx] : `ตัวเลือก ${ansIdx + 1}`;
+                            if (isCorrect) {
+                                correctCount++;
+                                return `✓ ถูก (${optText})`;
+                            } else {
+                                wrongCount++;
+                                return `❌ ผิด (${optText})`;
+                            }
+                        } else {
+                            wrongCount++;
+                            return '- ไม่ได้ตอบ';
+                        }
+                    });
+                    return [p.name || 'ไม่ระบุชื่อ', ...qCells, p.score || 0, correctCount, wrongCount];
+                });
+
+                const safeTitle = (activeQuiz.title || 'Quiz').replace(/[\/\\:*?"<>|]/g, '-');
+                downloadCsvFile(`ผลคะแนน_${safeTitle}_${modeLabel}_${pinCode}.csv`, headers, rows);
+            };
+
+            const handleExportUntimedCsv = () => {
+                if (!untimedResultsQuiz || !untimedResultsList || untimedResultsList.length === 0) {
+                    showToast('ยังไม่มีข้อมูลผลสอบสำหรับส่งออก CSV', 'error');
+                    return;
+                }
+                const questions = untimedResultsQuiz.questions || [];
+                const headers = ['รายชื่อผู้เข้าสอบ', 'คะแนนรวมสุทธิ', 'ตอบถูก', 'เวลาที่ใช้ (วินาที)', 'เวลามาตรฐาน (วินาที)', 'ผลการประเมิน'];
+                questions.forEach((q, idx) => {
+                    headers.push(`ข้อ ${idx + 1}: ${q.questionText || ''}`);
+                });
+                headers.push('วัน-เวลาที่ส่ง');
+
+                const rows = untimedResultsList.map((r) => {
+                    const statusLabel = r.passed ? 'ผ่านเกณฑ์' : 'ไม่ผ่านเกณฑ์';
+                    const finalPts = r.totalPoints !== undefined ? r.totalPoints : Math.max(0, (r.correctCount * 300) - (r.wrongCount * 100));
+                    const qCells = questions.map((q, qIdx) => {
+                        const ans = r.answers ? r.answers[qIdx] : null;
+                        if (ans !== null && ans !== undefined && Number(ans) >= 0) {
+                            const ansIdx = Number(ans);
+                            const isCorrect = ansIdx === Number(q.correctOption);
+                            const optText = q.options && q.options[ansIdx] ? q.options[ansIdx] : `ตัวเลือก ${ansIdx + 1}`;
+                            return isCorrect ? `✓ ถูก (${optText})` : `❌ ผิด (${optText})`;
+                        } else {
+                            return '- ไม่ได้ตอบ';
+                        }
+                    });
+                    return [
+                        r.name || 'ไม่ระบุชื่อ',
+                        finalPts,
+                        `="${r.correctCount}/${r.totalQuestions}"`,
+                        r.elapsedSeconds || '-',
+                        r.standardTimeSeconds || untimedResultsQuiz.standardTimeSeconds || '-',
+                        statusLabel,
+                        ...qCells,
+                        r.submittedAtStr || '-'
+                    ];
+                });
+
+                const safeTitle = (untimedResultsQuiz.title || 'Test').replace(/[\/\\:*?"<>|]/g, '-');
+                downloadCsvFile(`ผลสอบไม่จับเวลา_${safeTitle}_${untimedResultsQuiz.fixedPin}.csv`, headers, rows);
+            };
+
+            // ==========================================
             // 📊 ส่งข้อมูลเข้า Google Sheet (ส่งตรง JSON เข้า e.postData.contents)
             // ==========================================
             const sendPayloadToGoogleSheet = async (payload) => {
