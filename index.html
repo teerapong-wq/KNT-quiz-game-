@@ -1054,8 +1054,8 @@
                     const sortedPlayers = [...latestPlayers].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
 
                     const cleanQuestions = (activeQuiz.questions || []).map(q => ({
-                        questionText: q.questionText,
-                        options: q.options || [],
+                        questionText: String(q.questionText || ''),
+                        options: Array.isArray(q.options) ? q.options : [],
                         correctOption: Number(q.correctOption) || 0,
                         points: Number(q.points) || 1000
                     }));
@@ -1069,11 +1069,20 @@
                         action: 'SAVE_RESULTS',
                         quizTitle: safeTitle,
                         questions: cleanQuestions,
-                        players: sortedPlayers.map(p => ({
-                            name: String(p.name || 'ไม่ระบุชื่อ'),
-                            score: Number(p.score) || 0,
-                            playerAnswers: p.answersHistory || {}
-                        }))
+                        players: sortedPlayers.map(p => {
+                            const rawHist = p.answersHistory || {};
+                            const normalizedHist = {};
+                            cleanQuestions.forEach((_, qIdx) => {
+                                if (rawHist[qIdx] !== undefined && rawHist[qIdx] !== null) {
+                                    normalizedHist[qIdx] = Number(rawHist[qIdx]);
+                                }
+                            });
+                            return {
+                                name: String(p.name || 'ไม่ระบุชื่อ'),
+                                score: Number(p.score) || 0,
+                                playerAnswers: normalizedHist
+                            };
+                        })
                     };
 
                     await sendPayloadToGoogleSheet(payload);
@@ -1089,7 +1098,7 @@
                 }
             };
 
-            // 📥 ดาวน์โหลดผลคะแนนโหมดสด (6 หลัก) เป็นไฟล์ CSV (เปิดใน Excel ภาษาไทยไม่เพี้ยน)
+            // 📥 ดาวน์โหลดผลคะแนนโหมดสด (6 หลัก) เป็นไฟล์ CSV (โครงสร้างเหมือน Google Sheet เป๊ะ + ป้องกัน Excel แปลงเป็นวันที่)
             const handleExportLiveCSV = async () => {
                 if (!activeQuiz) return;
                 let latestPlayers = players;
@@ -1110,30 +1119,35 @@
 
                 const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
                 const headers = [
-                    'อันดับ',
-                    'ชื่อพนักงาน',
-                    'คะแนนรวม',
-                    'จำนวนข้อที่ถูก',
-                    ...questions.map((_, i) => `ข้อ ${i + 1}`)
+                    'รายชื่อผู้เข้าร่วมกิจกรรม',
+                    ...questions.map((q, i) => `ข้อ ${i + 1}: ${q.questionText}`),
+                    'คะแนนรวมทั้งหมด',
+                    'จำนวนข้อที่ตอบถูก',
+                    'จำนวนข้อที่ตอบผิด'
                 ];
 
-                const rows = sorted.map((p, idx) => {
+                const rows = sorted.map((p) => {
                     const ansHist = p.answersHistory || {};
                     let correctCnt = 0;
+                    let wrongCnt = 0;
                     const qCols = questions.map((q, qIdx) => {
                         const chosen = ansHist[qIdx];
-                        if (chosen === undefined || chosen === null) return 'ไม่ตอบ';
+                        if (chosen === undefined || chosen === null) {
+                            wrongCnt++;
+                            return '❌ ไม่ได้ตอบ';
+                        }
                         const isRight = Number(chosen) === Number(q.correctOption);
                         if (isRight) correctCnt++;
+                        else wrongCnt++;
                         const optLabel = q.options?.[chosen] || `ตัวเลือก ${Number(chosen) + 1}`;
-                        return `${isRight ? 'ถูก' : 'ผิด'} (${optLabel})`;
+                        return `${isRight ? '✓ ถูก' : '❌ ผิด'} (${optLabel})`;
                     });
                     return [
-                        idx + 1,
                         p.name || 'ไม่ระบุชื่อ',
+                        ...qCols,
                         Number(p.score) || 0,
-                        `${correctCnt}/${questions.length}`,
-                        ...qCols
+                        correctCnt,
+                        wrongCnt
                     ].map(escapeCsv).join(',');
                 });
 
@@ -1152,7 +1166,7 @@
                 showToast('📥 ดาวน์โหลดไฟล์ CSV เรียบร้อยแล้ว!', 'success');
             };
 
-            // 📥 ดาวน์โหลดผลสอบโหมดไม่จับเวลา (5 หลัก) เป็นไฟล์ CSV
+            // 📥 ดาวน์โหลดผลสอบโหมดไม่จับเวลา (5 หลัก) เป็นไฟล์ CSV (โครงสร้างเหมือน Google Sheet เป๊ะ)
             const handleExportUntimedCSV = () => {
                 if (!viewingUntimedResultsQuiz || untimedResultsList.length === 0) {
                     return showToast('⚠️ ยังไม่มีรายชื่อผู้เข้าสอบให้ดาวน์โหลด', 'error');
@@ -1160,32 +1174,38 @@
                 const questions = viewingUntimedResultsQuiz.questions || [];
                 const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
                 const headers = [
-                    'ลำดับ',
-                    'ชื่อพนักงาน',
-                    'คะแนนที่ได้',
-                    'เต็ม',
-                    'ผลการประเมิน',
-                    'วัน-เวลาที่ส่ง',
-                    ...questions.map((_, i) => `ข้อ ${i + 1}`)
+                    'รายชื่อผู้เข้าร่วมกิจกรรม',
+                    ...questions.map((q, i) => `ข้อ ${i + 1}: ${q.questionText}`),
+                    'คะแนนรวมทั้งหมด',
+                    'จำนวนข้อที่ตอบถูก',
+                    'จำนวนข้อที่ตอบผิด',
+                    'วัน-เวลาที่ส่ง'
                 ];
 
-                const rows = untimedResultsList.map((r, idx) => {
+                const rows = untimedResultsList.map((r) => {
                     const ansHist = r.answersHistory || {};
+                    let correctCnt = 0;
+                    let wrongCnt = 0;
                     const qCols = questions.map((q, qIdx) => {
                         const chosen = ansHist[qIdx];
-                        if (chosen === undefined || chosen === null) return 'ไม่ตอบ';
+                        if (chosen === undefined || chosen === null) {
+                            wrongCnt++;
+                            return '❌ ไม่ได้ตอบ';
+                        }
                         const isRight = Number(chosen) === Number(q.correctOption);
+                        if (isRight) correctCnt++;
+                        else wrongCnt++;
                         const optLabel = q.options?.[chosen] || `ตัวเลือก ${Number(chosen) + 1}`;
-                        return `${isRight ? 'ถูก' : 'ผิด'} (${optLabel})`;
+                        return `${isRight ? '✓ ถูก' : '❌ ผิด'} (${optLabel})`;
                     });
+                    const displayName = `${r.name || 'ไม่ระบุชื่อ'} (${r.passed ? 'ผ่านเกณฑ์' : 'ไม่ผ่านเกณฑ์'} ${correctCnt}/${questions.length} ข้อ)`;
                     return [
-                        idx + 1,
-                        r.name || 'ไม่ระบุชื่อ',
-                        r.correctCount || 0,
-                        r.totalCount || questions.length,
-                        r.passed ? 'ผ่านเกณฑ์' : 'ไม่ผ่านเกณฑ์',
-                        r.submittedAt ? new Date(r.submittedAt).toLocaleString('th-TH') : '-',
-                        ...qCols
+                        displayName,
+                        ...qCols,
+                        correctCnt,
+                        correctCnt,
+                        wrongCnt,
+                        r.submittedAt ? new Date(r.submittedAt).toLocaleString('th-TH') : '-'
                     ].map(escapeCsv).join(',');
                 });
 
