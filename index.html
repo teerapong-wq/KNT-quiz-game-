@@ -43,7 +43,7 @@
         const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxdOHKRPQEaXxwwc-p_GYd0-_zn1qzd2AXEB9MuoVGXIDytfizDYfzHGlmsmeILhv1giw/exec";
         const WRONG_ANSWER_PENALTY = 400;
         const PLAYER_SESSION_KEY = "knt_quiz_active_player_session";
-        
+
         const DEFAULT_QUIZZES = [
             {
                 id: 'default-1',
@@ -1813,6 +1813,141 @@
                             <div>
                                 <h1 className="text-2xl md:text-3xl font-bold text-white">📚 คลังชุดคำถามขององค์กร</h1>
                                 <p className="text-slate-400 text-sm">สร้าง แก้ไข ตั้งรหัสไม่จับเวลา 5 หลัก หรือเปิดห้องแข่งขันสด 6 หลัก</p>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                <button 
+                                    onClick={() => {
+                                        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(quizzes, null, 2));
+                                        const downloadAnchor = document.createElement('a');
+                                        downloadAnchor.setAttribute("href", dataStr);
+                                        downloadAnchor.setAttribute("download", "company_quizzes_backup.json");
+                                        document.body.appendChild(downloadAnchor);
+                                        downloadAnchor.click();
+                                        downloadAnchor.remove();
+                                        showToast('ดาวน์โหลดไฟล์สำรอง JSON สำเร็จ', 'success');
+                                    }}
+                                    className="bg-slate-800 hover:bg-slate-700 text-sky-400 border border-slate-700 px-3 py-2 rounded-xl text-xs font-semibold">
+                                    📤 Export JSON
+                                </button>
+                                <button 
+                                    onClick={() => setShowImportModal(true)}
+                                    className="bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 px-3 py-2 rounded-xl text-xs font-semibold">
+                                    📥 Import JSON
+                                </button>
+                                <button 
+                                    onClick={() => setView('HOME')}
+                                    className="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-xl text-sm font-medium border border-slate-700">
+                                    ← กลับหน้าหลัก
+                                </button>
+                                <button 
+                                    onClick={handleCreateNewQuiz}
+                                    className="bg-purple-600 hover:bg-purple-500 px-4 py-2 rounded-xl text-sm font-bold shadow-lg">
+                                    + สร้างชุดคำถามใหม่
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                            {quizzes.map(quiz => (
+                                <div key={quiz.id} className="bg-slate-800/80 border border-slate-700 rounded-2xl p-6 flex flex-col justify-between hover:border-purple-500/50 transition shadow-lg">
+                                    <div>
+                                        <div className="flex justify-between items-start gap-2 mb-2">
+                                            <h3 className="text-xl font-bold text-white">{quiz.title}</h3>
+                                            <span className="shrink-0 bg-purple-900/60 text-purple-300 border border-purple-700/50 text-xs px-2.5 py-1 rounded-full">
+                                                {quiz.questions?.length || 0} ข้อ
+                                            </span>
+                                        </div>
+                                        <p className="text-slate-400 text-sm line-clamp-2 mb-4">{quiz.description || 'ไม่มีคำอธิบาย'}</p>
+
+                                        <div className="bg-slate-900/80 border border-slate-700/80 rounded-xl p-3 mb-4 space-y-1.5">
+                                            <div className="flex justify-between items-center text-xs">
+                                                <span className="text-slate-400">รหัสไม่จับเวลา (5 หลัก):</span>
+                                                {quiz.fixedPin ? (
+                                                    <span className="font-black text-amber-400 text-sm tracking-widest">{quiz.fixedPin}</span>
+                                                ) : (
+                                                    <span className="text-slate-500">ไม่ได้ตั้งค่า</span>
+                                                )}
+                                            </div>
+                                            {quiz.fixedPin && (
+                                                <div className="flex justify-between items-center text-xs">
+                                                    <span className="text-slate-400">เกณฑ์สอบผ่าน:</span>
+                                                    <span className="font-bold text-emerald-400">{quiz.passingScore} / {quiz.questions?.length || 0} ข้อ</span>
+                                                </div>
+                                            )}
+                                            {quiz.fixedPin && (
+                                                <button 
+                                                    onClick={() => handleOpenUntimedResults(quiz)}
+                                                    className="w-full mt-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 py-1.5 rounded-lg text-xs font-bold transition">
+                                                    📋 ดูผลคะแนนสอบไม่จับเวลา
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="space-y-2 pt-3 border-t border-slate-700/80">
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <button 
+                                                onClick={() => handleHostQuiz(quiz, 'PRE_TEST')}
+                                                className="bg-sky-600 hover:bg-sky-500 text-white py-2.5 px-2 rounded-xl font-bold text-xs shadow transition flex items-center justify-center gap-1">
+                                                📝 สด: ก่อนอบรม
+                                            </button>
+                                            <button 
+                                                onClick={() => handleHostQuiz(quiz, 'POST_TEST')}
+                                                className="bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 px-2 rounded-xl font-bold text-xs shadow transition flex items-center justify-center gap-1">
+                                                🎯 สด: หลังอบรม
+                                            </button>
+                                        </div>
+                                        <div className="flex gap-2">
+                                            <button 
+                                                onClick={() => {
+                                                    const cloned = JSON.parse(JSON.stringify(quiz));
+                                                    setEditingQuiz(cloned);
+                                                    setTargetQuestionCountInput(cloned.questions?.length || 1);
+                                                    setView('ADMIN_QUIZ_EDIT');
+                                                }}
+                                                className="flex-1 bg-slate-700 hover:bg-slate-600 text-white py-2 rounded-xl text-xs font-medium">
+                                                ✏️ แก้ไข
+                                            </button>
+                                            <button 
+                                                onClick={() => handleDeleteQuiz(quiz.id)}
+                                                className="bg-red-900/40 hover:bg-red-600 text-red-300 hover:text-white px-3 py-2 rounded-xl text-xs transition">
+                                                🗑️
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                );
+            }
+
+            // ==========================================
+            // 2.5 หน้าดูผลสอบโหมดไม่จับเวลา 5 หลัก (ADMIN_UNTIMED_RESULTS)
+            // ==========================================
+            if (view === 'ADMIN_UNTIMED_RESULTS' && untimedResultsQuiz) {
+                const passedCount = untimedResultsList.filter(r => r.passed).length;
+                const failedCount = untimedResultsList.length - passedCount;
+
+                return (
+                    <div className="min-h-screen p-4 md:p-8 max-w-6xl mx-auto">
+                        {renderGlobalModals()}
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 pb-4 border-b border-slate-800">
+                            <div>
+                                <div className="flex items-center gap-2">
+                                    <button 
+                                        onClick={() => setView('ADMIN_QUIZ_LIST')}
+                                        className="bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-700">
+                                        ← กลับคลังข้อสอบ
+                                    </button>
+                                    <span className="bg-amber-500/20 text-amber-300 border border-amber-500/40 px-3 py-1 rounded-full text-xs font-bold">
+                                        รหัส 5 หลัก: {untimedResultsQuiz.fixedPin}
+                                    </span>
+                                </div>
+                                <h1 className="text-2xl md:text-3xl font-bold text-white mt-2">📋 ผลคะแนนสอบไม่จับเวลา</h1>
+                                <p className="text-slate-400 text-sm">
+                                    ชุดคำถาม: <span className="text-purple-300 font-semibold">{untimedResultsQuiz.title}</span> | เกณฑ์ผ่าน: <span className="text-emerald-400 font-bold">{untimedResultsQuiz.passingScore}/{untimedResultsQuiz.questions?.length || 0} ข้อ</span> | เวลามาตรฐาน: <span className="text-sky-400 font-bold">{untimedResultsQuiz.standardTimeSeconds || ((untimedResultsQuiz.questions?.length || 1) * 30)} วิ</span>
+                                </p>
                             </div>
                             <div className="flex flex-wrap gap-2">
                                 <button 
