@@ -22,7 +22,7 @@
         html, body {
             font-family: 'Kanit', sans-serif;
             user-select: none;
-            overscroll-behavior-y: contain; /* ป้องกันการปัดหน้าจอลงแล้วรีเฟรช (Pull-to-Refresh) บนมือถือ */
+            overscroll-behavior-y: contain;
         }
         .animate-bounce-short {
             animation: bounce 0.5s ease-in-out 2;
@@ -39,13 +39,12 @@
         // 📌 ค่ากำหนดระบบหลัก (ตั้งค่าครั้งเดียวใช้ได้ทุกเครื่อง)
         // ==========================================
         const DEFAULT_FB_URL = "https://knt-quiz-default-rtdb.asia-southeast1.firebasedatabase.app";
-        // ⚠️ นำ Web API Key จาก Firebase Console -> Project Settings มาวางตรงนี้ (ไม่ใช่รหัสผ่าน เป็นคีย์สาธารณะสำหรับเชื่อมต่อ Auth)
-        const DEFAULT_API_KEY = "AIzaSyDe4xNi-8jOm7Md7hszJy3iwh3_w7_GFrY";
+        // ⚠️ นำ Web API Key จาก Firebase Console -> Project Settings มาวางตรงนี้
+        const DEFAULT_API_KEY = "AIzaSyDe4xNi-8jOm7Md7hszJy3iwh3_w7_GFrY"";
         const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw-5N50clAOoW-CPQAW90UlKgmq0_9VFMZEoTb6HQrmeTAtSWTXLBJIwhf96g6t5uxc/exec";
-        const WRONG_ANSWER_PENALTY = 400; // หักคะแนนเมื่อตอบผิด (คะแนนรวมต่ำสุดคือ 0)
+        const WRONG_ANSWER_PENALTY = 400;
         const PLAYER_SESSION_KEY = "knt_quiz_active_player_session";
 
-        // คลังชุดคำถามเริ่มต้นสำรอง (กรณีฐานข้อมูลยังว่าง)
         const DEFAULT_QUIZZES = [
             {
                 id: 'default-1',
@@ -85,7 +84,6 @@
             }
         ];
 
-        // ฟังก์ชันแปลง URL รูปภาพ (รองรับทั้งเว็บทั่วไป และ Google Drive Share Link)
         const formatImageUrl = (url) => {
             if (!url || typeof url !== 'string') return '';
             const trimmed = url.trim();
@@ -96,7 +94,6 @@
             return trimmed;
         };
 
-        // ฟังก์ชันตรวจสอบและจัดโครงสร้างข้อมูลคำถามให้ปลอดภัย ป้องกันข้อผิดพลาด undefined
         const sanitizeQuizzes = (raw) => {
             if (!raw) return DEFAULT_QUIZZES;
             let list = [];
@@ -151,7 +148,6 @@
             });
         };
 
-        // ระบบสร้างเสียงประกอบในเกมด้วย Web Audio API
         const playSound = (type) => {
             try {
                 const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -192,7 +188,6 @@
             } catch(e) {}
         };
 
-        // ErrorBoundary ป้องกันหน้าเว็บค้างหรือจอดำหากข้อมูลแคชเสียหาย
         class ErrorBoundary extends Component {
             constructor(props) {
                 super(props);
@@ -238,7 +233,6 @@
         function App() {
             const [view, setView] = useState('HOME');
 
-            // คลังชุดคำถามทั้งหมด (โหลดจาก LocalStorage และซิงค์ Firebase Cloud อัตโนมัติ)
             const [quizzes, setQuizzes] = useState(() => {
                 try {
                     const saved = localStorage.getItem('company_kahoot_quizzes');
@@ -247,7 +241,6 @@
                 return DEFAULT_QUIZZES;
             });
 
-            // ป๊อปอัปแจ้งเตือน (แทนที่ alert/confirm มาตรฐาน)
             const [toastMessage, setToastMessage] = useState(null);
             const [confirmModal, setConfirmModal] = useState(null);
             const [showImportModal, setShowImportModal] = useState(false);
@@ -263,7 +256,6 @@
             const dbRef = useRef(null);
             const quizSectionRef = useRef(null);
 
-            // สถานะสิทธิ์การเข้าถึงของ Admin (ผ่าน Firebase Authentication)
             const [isAdminAuth, setIsAdminAuth] = useState(false);
             const [adminUserEmail, setAdminUserEmail] = useState('');
             const [adminEmail, setAdminEmail] = useState('');
@@ -271,12 +263,10 @@
             const [loginError, setLoginError] = useState('');
             const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-            // ลิงก์ Google Apps Script สำหรับสร้างไฟล์สรุปผลเป็น Google Sheet
             const [googleScriptUrl] = useState(() => {
                 return localStorage.getItem('kahoot_google_script_url') || DEFAULT_SCRIPT_URL;
             });
 
-            // ฟังก์ชันจัดการ Session ของผู้เล่น (ป้องกันหลุดเมื่อรีเฟรชหน้าจอ)
             const savePlayerSession = (pin, playerId, name, mode = 'LIVE') => {
                 try {
                     sessionStorage.setItem(PLAYER_SESSION_KEY, JSON.stringify({ pin, playerId, name, mode, savedAt: Date.now() }));
@@ -289,7 +279,6 @@
                 } catch(e) {}
             };
 
-            // 1. เชื่อมต่อ Firebase Realtime Database และระบบยืนยันตัวตนอัตโนมัติเมื่อเปิดเว็บ
             useEffect(() => {
                 if (!window.firebase) return;
                 try {
@@ -306,7 +295,6 @@
                     }
                     dbRef.current = firebase.database(app);
 
-                    // ติดตามสถานะการเข้าสู่ระบบของ Admin อัตโนมัติ (รีเฟรชหน้าเว็บก็ไม่หลุด)
                     let unsubscribeAuth = () => {};
                     if (DEFAULT_API_KEY && DEFAULT_API_KEY.trim()) {
                         unsubscribeAuth = firebase.auth().onAuthStateChanged((user) => {
@@ -320,7 +308,6 @@
                         });
                     }
 
-                    // ซิงค์คลังคำถามอัตโนมัติจาก Firebase
                     const quizzesRef = dbRef.current.ref('quizzes');
                     quizzesRef.on('value', (snapshot) => {
                         setFirebasePermissionError(false);
@@ -336,14 +323,12 @@
                         }
                     });
 
-                    // 🔄 Auto-Reconnect: กู้คืนสถานะผู้เล่นอัตโนมัติหากเผลอรีเฟรชหน้าจอระหว่างเล่นเกม
                     try {
                         const savedSessionRaw = sessionStorage.getItem(PLAYER_SESSION_KEY);
                         if (savedSessionRaw) {
                             const session = JSON.parse(savedSessionRaw);
                             if (session && session.pin && session.name) {
                                 if (session.mode === 'UNTIMED' && session.pin.length === 5) {
-                                    // กู้คืนโหมดไม่จับเวลา (รหัส 5 หลัก)
                                     dbRef.current.ref('quizzes').once('value').then((qSnap) => {
                                         const allQuizzes = sanitizeQuizzes(qSnap.val());
                                         const matchedQuiz = allQuizzes.find(q => String(q.fixedPin).trim() === String(session.pin).trim());
@@ -363,7 +348,6 @@
                                         }
                                     }).catch(() => {});
                                 } else if (session.playerId) {
-                                    // กู้คืนโหมดสด 6 หลัก
                                     dbRef.current.ref('rooms/' + session.pin).once('value').then((roomSnap) => {
                                         if (roomSnap.exists()) {
                                             const roomData = roomSnap.val();
@@ -409,7 +393,6 @@
                 }
             }, []);
 
-            // บันทึกคำถามขึ้น Firebase Cloud และ LocalStorage พร้อมกัน
             const syncQuizzesToCloud = (updatedList) => {
                 const clean = sanitizeQuizzes(updatedList);
                 setQuizzes(clean);
@@ -425,9 +408,8 @@
                 }
             };
 
-            // ตัวแปรสถานะห้องเกมและคำถาม (โหมดสด 6 หลัก)
             const [activeQuiz, setActiveQuiz] = useState(null);
-            const [quizMode, setQuizMode] = useState('POST_TEST'); // 'PRE_TEST' (ก่อนอบรม) | 'POST_TEST' (หลังอบรม)
+            const [quizMode, setQuizMode] = useState('POST_TEST');
             const [editingQuiz, setEditingQuiz] = useState(null);
             const [pinCode, setPinCode] = useState('');
             const [players, setPlayers] = useState([]);
@@ -439,23 +421,21 @@
             const [isSavingResults, setIsSavingResults] = useState(false);
             const [saveResultsMessage, setSaveResultsMessage] = useState('');
 
-            // ตัวแปรสถานะฝั่งผู้เล่น (มือถือ - โหมดสด 6 หลัก)
             const [playerName, setPlayerName] = useState('');
             const [joinedPin, setJoinedPin] = useState('');
             const [myPlayerId, setMyPlayerId] = useState('');
             const [hasAnswered, setHasAnswered] = useState(false);
             const [selectedOption, setSelectedOption] = useState(null);
 
-            // ตัวแปรสถานะสำหรับโหมดทำเทสไม่จับเวลา (รหัส Fix 5 หลัก)
             const [selfPacedQuiz, setSelfPacedQuiz] = useState(null);
             const [selfPacedIdx, setSelfPacedIdx] = useState(0);
-            const [selfPacedAnswers, setSelfPacedAnswers] = useState({}); // { [questionIdx]: selectedOptionIdx }
+            const [selfPacedAnswers, setSelfPacedAnswers] = useState({});
             const [selfPacedTempChoice, setSelfPacedTempChoice] = useState(null);
-            const [selfPacedResult, setSelfPacedResult] = useState(null); // { correctCount, totalCount, passed, passingScore, wrongDetails }
+            const [selfPacedResult, setSelfPacedResult] = useState(null);
+            const [selfPacedSheetStatus, setSelfPacedSheetStatus] = useState('');
             const [viewingUntimedResultsQuiz, setViewingUntimedResultsQuiz] = useState(null);
             const [untimedResultsList, setUntimedResultsList] = useState([]);
 
-            // คอยรับรายชื่อผู้เล่นที่เข้ามาในห้อง Real-time (โหมดสด 6 หลัก)
             useEffect(() => {
                 const activePin = pinCode || (joinedPin && joinedPin.length === 6 ? joinedPin : '');
                 if (activePin && dbRef.current) {
@@ -473,11 +453,10 @@
                         }
                     };
                     playersRef.on('value', handlePlayers);
-                    return () => playersRef.off('value', handlePlayers);
+                    return () => playersRef.off('value');
                 }
             }, [view, pinCode, joinedPin]);
 
-            // คอยรับสถานะห้องเกมฝั่งมือถือผู้เล่น Real-time (โหมดสด 6 หลัก)
             useEffect(() => {
                 if (joinedPin && joinedPin.length === 6 && dbRef.current) {
                     const roomRef = dbRef.current.ref('rooms/' + joinedPin);
@@ -505,7 +484,6 @@
                 }
             }, [view, joinedPin]);
 
-            // คอยดึงผลคะแนนผู้เข้าสอบโหมดไม่จับเวลา (รหัส 5 หลัก) เมื่อแอดมินกดดูผลคะแนน
             useEffect(() => {
                 if (view === 'ADMIN_UNTIMED_RESULTS' && viewingUntimedResultsQuiz && dbRef.current) {
                     const resRef = dbRef.current.ref('untimed_results/' + viewingUntimedResultsQuiz.id);
@@ -519,12 +497,16 @@
                             setUntimedResultsList([]);
                         }
                     };
-                    resRef.on('value', handleRes);
+                    resRef.on('value', handleRes, (err) => {
+                        console.error("Read untimed_results error:", err);
+                        if (err && err.code === 'PERMISSION_DENIED') {
+                            showToast('⚠️ ติดสิทธิ์ Firebase Rules: กรุณาเพิ่มสิทธิ์ให้ untimed_results ใน Firebase Console', 'error');
+                        }
+                    });
                     return () => resRef.off('value', handleRes);
                 }
             }, [view, viewingUntimedResultsQuiz]);
 
-            // รีเซ็ตการกดตอบเมื่อเปลี่ยนข้อใหม่ (โหมดสด)
             useEffect(() => {
                 if (gameState === 'QUESTION' && joinedPin && joinedPin.length === 6 && myPlayerId && dbRef.current) {
                     dbRef.current.ref('rooms/' + joinedPin + '/players/' + myPlayerId + '/lastAnswer').once('value').then((snap) => {
@@ -543,7 +525,6 @@
                 }
             }, [currentQuestionIndex, gameState]);
 
-            // ส่งสถานะห้องเกมขึ้น Firebase เพื่อให้มือถือเปลี่ยนตาม (โหมดสด)
             const syncRoomStateToFirebase = (newState, questionIdx, timerSecs, autoNextSecs = 5, customQuestion = null) => {
                 if (!pinCode || !dbRef.current) return;
                 const currentQ = customQuestion || activeQuiz?.questions?.[questionIdx];
@@ -565,7 +546,6 @@
                 dbRef.current.ref('rooms/' + pinCode).update(payload);
             };
 
-            // ล็อกอิน Admin ผ่าน Firebase Authentication (Email & Password)
             const handleAdminLogin = async (e) => {
                 e.preventDefault();
                 if (!DEFAULT_API_KEY || !DEFAULT_API_KEY.trim()) {
@@ -613,7 +593,6 @@
                 }
             };
 
-            // ออกจากระบบ Admin
             const handleLogoutAdmin = async () => {
                 try {
                     if (window.firebase && firebase.apps.length && DEFAULT_API_KEY && DEFAULT_API_KEY.trim()) {
@@ -629,9 +608,7 @@
                 showToast('ออกจากระบบ Admin แล้ว', 'info');
             };
 
-            // จัดการชุดคำถาม (สร้าง / ลบ / สำรอง / นำเข้า)
             const handleCreateNewQuiz = () => {
-                // สุ่มรหัส 5 หลักที่ไม่ซ้ำกับชุดคำถามที่มีอยู่
                 let generated5Pin = Math.floor(10000 + Math.random() * 90000).toString();
                 const existingPins = new Set(quizzes.map(q => String(q.fixedPin)));
                 while (existingPins.has(generated5Pin)) {
@@ -734,7 +711,6 @@
                 }
             };
 
-            // จัดการข้อคำถาม (เพิ่ม / ลบ / แก้ไขรูปภาพสูงสุด 3 รูป / เวลามาตรฐาน)
             const handleAddQuestion = () => {
                 if (!editingQuiz) return;
                 const newQuestion = {
@@ -848,7 +824,6 @@
                 });
             };
 
-            // เริ่มห้องเล่นเกมฝั่งวิทยากร (Host) - โหมดสด 6 หลัก
             const startHostLobby = (quiz, mode = 'POST_TEST') => {
                 if (!isAdminAuth) {
                     showToast('🔒 กรุณาเข้าสู่ระบบ Admin ก่อนสร้างห้องเล่นเกม', 'error');
@@ -888,7 +863,6 @@
                 syncRoomStateToFirebase('QUESTION', 0, t, 5);
             };
 
-            // ลูปนับถอยหลังวินาทีต่อวินาที (สำหรับโหมดสด 6 หลักเท่านั้น)
             useEffect(() => {
                 let timerInterval = null;
                 let autoNextInterval = null;
@@ -929,7 +903,6 @@
                 };
             }, [view, gameState, currentQuestionIndex]);
 
-            // คำนวณคะแนนเมื่อหมดเวลาในแต่ละข้อ (โหมดสด 6 หลัก)
             const evaluateCurrentQuestion = () => {
                 setGameState('RESULT');
                 setAutoNextTime(5);
@@ -1005,11 +978,44 @@
                 }
             };
 
-            // บันทึกผลคะแนนสรุปลง Google Sheet อัตโนมัติผ่าน Google Apps Script (โหมดสด 6 หลัก)
+            // ==========================================
+            // 📊 ฟังก์ชันกลางสำหรับส่งผลสอบเข้า Google Sheet (รองรับทั้งโหมด 6 หลัก และ 5 หลัก)
+            // ==========================================
+            const sendPayloadToGoogleSheet = async (payload) => {
+                if (!googleScriptUrl || !googleScriptUrl.trim()) {
+                    throw new Error('ยังไม่ได้ตั้งค่าลิงก์ Google Apps Script');
+                }
+                const cleanScriptUrl = googleScriptUrl.trim();
+                
+                const response = await fetch(cleanScriptUrl, {
+                    method: 'POST',
+                    redirect: 'follow',
+                    headers: {
+                        'Content-Type': 'text/plain;charset=utf-8'
+                    },
+                    body: JSON.stringify(payload)
+                });
+
+                try {
+                    const text = await response.text();
+                    console.log("Google Sheet Response:", text);
+                    if (text && text.includes('<!DOCTYPE html>') && text.includes('Sign in')) {
+                        throw new Error('Google Apps Script ติดหน้าล็อกอิน (กรุณาตั้งค่าสิทธิ์ Deployment เป็น Anyone / ทุกคน)');
+                    }
+                    return text;
+                } catch (readErr) {
+                    if (readErr.message && readErr.message.includes('Google Apps Script')) {
+                        throw readErr;
+                    }
+                    return 'OK';
+                }
+            };
+
+            // บันทึกผลคะแนนสรุปลง Google Sheet (โหมดแข่งขันสด 6 หลัก)
             const handleSaveResultsToGoogleDrive = async () => {
                 if (!googleScriptUrl || !activeQuiz) return;
                 setIsSavingResults(true);
-                setSaveResultsMessage('⏳ กำลังสร้างไฟล์สรุปผลคะแนนลง Google Sheet...');
+                setSaveResultsMessage('⏳ กำลังส่งข้อมูลสร้างไฟล์สรุปผลคะแนนลง Google Sheet...');
 
                 try {
                     let latestPlayers = players;
@@ -1021,35 +1027,77 @@
                         }
                     }
 
+                    if (!latestPlayers || latestPlayers.length === 0) {
+                        throw new Error('ไม่พบรายชื่อผู้เล่นในห้องนี้');
+                    }
+
+                    const sortedPlayers = [...latestPlayers].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+
+                    const cleanQuestions = (activeQuiz.questions || []).map(q => ({
+                        questionText: q.questionText,
+                        options: q.options || [],
+                        correctOption: Number(q.correctOption) || 0,
+                        points: Number(q.points) || 1000
+                    }));
+
                     const payload = {
                         action: 'SAVE_RESULTS',
                         quizTitle: `${activeQuiz.title} (${quizMode === 'PRE_TEST' ? 'ก่อนอบรม' : 'หลังอบรม'})`,
-                        questions: activeQuiz.questions || [],
-                        players: latestPlayers.map(p => ({
-                            name: p.name,
-                            score: p.score || 0,
+                        questions: cleanQuestions,
+                        players: sortedPlayers.map(p => ({
+                            name: p.name || 'ไม่ระบุชื่อ',
+                            score: Number(p.score) || 0,
                             playerAnswers: p.answersHistory || {}
                         }))
                     };
 
-                    await fetch(googleScriptUrl, {
-                        method: 'POST',
-                        mode: 'no-cors',
-                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                        body: JSON.stringify(payload)
-                    });
+                    await sendPayloadToGoogleSheet(payload);
 
                     setSaveResultsMessage('✅ ส่งข้อมูลสร้างไฟล์สรุปคะแนนลง Google Sheet ใน Google Drive เรียบร้อยแล้ว!');
                     showToast('📊 บันทึกผลคะแนนลง Google Sheet สำเร็จ!', 'success');
                 } catch (err) {
                     console.error('Save to Google Sheet error:', err);
                     setSaveResultsMessage('⚠️ ไม่สามารถเชื่อมต่อ Google Sheet ได้: ' + err.message);
+                    showToast('⚠️ ส่งเข้า Google Sheet ไม่สำเร็จ: ' + err.message, 'error');
                 } finally {
                     setIsSavingResults(false);
                 }
             };
 
-            // เข้าร่วมเล่นฝั่งพนักงาน (Player) — รองรับทั้งรหัส 5 หลัก (ไม่จับเวลา) และรหัส 6 หลัก (ห้องสด)
+            // ส่งออกผลสอบทั้งหมดของโหมด 5 หลักเข้า Google Sheet ทีเดียว (ปุ่มสำหรับแอดมิน)
+            const handleExportUntimedToGoogleSheet = async () => {
+                if (!viewingUntimedResultsQuiz || untimedResultsList.length === 0) {
+                    return showToast('⚠️ ยังไม่มีรายชื่อผู้เข้าสอบให้ส่งออก', 'error');
+                }
+                setIsSavingResults(true);
+                try {
+                    const cleanQuestions = (viewingUntimedResultsQuiz.questions || []).map(q => ({
+                        questionText: q.questionText,
+                        options: q.options || [],
+                        correctOption: Number(q.correctOption) || 0,
+                        points: 1
+                    }));
+
+                    const payload = {
+                        action: 'SAVE_RESULTS',
+                        quizTitle: `${viewingUntimedResultsQuiz.title} [สรุปผลสอบไม่จับเวลา รหัส ${viewingUntimedResultsQuiz.fixedPin}]`,
+                        questions: cleanQuestions,
+                        players: untimedResultsList.map(r => ({
+                            name: `${r.name} [${r.passed ? 'ผ่าน' : 'ไม่ผ่าน'} ${r.correctCount}/${r.totalCount} ข้อ]`,
+                            score: Number(r.correctCount) || 0,
+                            playerAnswers: r.answersHistory || {}
+                        }))
+                    };
+
+                    await sendPayloadToGoogleSheet(payload);
+                    showToast('✅ ส่งออกผลสอบทั้งหมดลง Google Sheet เรียบร้อยแล้ว!', 'success');
+                } catch (err) {
+                    showToast('⚠️ ส่งเข้า Google Sheet ไม่สำเร็จ: ' + err.message, 'error');
+                } finally {
+                    setIsSavingResults(false);
+                }
+            };
+
             const handlePlayerJoin = (e) => {
                 e.preventDefault();
                 const cleanPin = joinedPin.trim();
@@ -1068,7 +1116,6 @@
                     }
                 }
 
-                // 🟢 กรณี 1: รหัส Fix 5 หลัก (โหมดแบบทดสอบไม่จับเวลา ทำได้ทันที)
                 if (cleanPin.length === 5) {
                     const matchedQuiz = quizzes.find(q => String(q.fixedPin || '').trim() === cleanPin);
                     if (!matchedQuiz) {
@@ -1087,6 +1134,7 @@
                     setSelfPacedAnswers({});
                     setSelfPacedTempChoice(null);
                     setSelfPacedResult(null);
+                    setSelfPacedSheetStatus('');
                     savePlayerSession(cleanPin, spId, cleanName, 'UNTIMED');
                     setView('SELF_PACED_TEST');
                     playSound('correct');
@@ -1094,7 +1142,6 @@
                     return;
                 }
 
-                // 🔵 กรณี 2: รหัสห้อง 6 หลัก (โหมดแข่งขันสด จับเวลาตามวิทยากร)
                 if (cleanPin.length !== 6) {
                     return showToast('⚠️ กรุณากรอกรหัส 5 หลัก (แบบทดสอบไม่จับเวลา) หรือ 6 หลัก (ห้องแข่งขันสด)', 'error');
                 }
@@ -1185,7 +1232,7 @@
             };
 
             // ==========================================
-            // 📝 ฟังก์ชันสำหรับโหมดแบบทดสอบไม่จับเวลา (5 หลัก)
+            // 📝 ยืนยันคำตอบในโหมดแบบทดสอบไม่จับเวลา (5 หลัก)
             // ==========================================
             const handleConfirmSelfPacedStep = () => {
                 if (!selfPacedQuiz || selfPacedTempChoice === null || selfPacedTempChoice === undefined) return;
@@ -1203,7 +1250,6 @@
                     setSelfPacedIdx(nextIdx);
                     setSelfPacedTempChoice(updatedAnswers[nextIdx] !== undefined ? updatedAnswers[nextIdx] : null);
                 } else {
-                    // ทำครบทุกข้อแล้ว -> ตรวจคำตอบและประเมินผล ผ่าน / ไม่ผ่าน
                     let correctCount = 0;
                     const wrongDetails = [];
 
@@ -1238,9 +1284,10 @@
                         confetti({ particleCount: 140, spread: 75, origin: { y: 0.6 } });
                     }
 
-                    // บันทึกผลลง Firebase (untimed_results)
+                    // บันทึกผลลง Firebase (untimed_results) เพื่อให้แอดมินดูบนหน้าเว็บและกด Export รวมไฟล์เดียวได้
                     if (dbRef.current) {
                         const resultId = myPlayerId || ('sp-' + Date.now());
+                        setSelfPacedSheetStatus('⏳ กำลังบันทึกผลสอบเข้าสู่ระบบ...');
                         dbRef.current.ref(`untimed_results/${selfPacedQuiz.id}/${resultId}`).set({
                             name: playerName,
                             fixedPin: selfPacedQuiz.fixedPin,
@@ -1250,29 +1297,12 @@
                             passed,
                             answersHistory: updatedAnswers,
                             submittedAt: Date.now()
-                        }).catch(err => console.error("Save untimed result error:", err));
-                    }
-
-                    // ส่งสรุปผลรายบุคคลลง Google Sheet อัตโนมัติ (ถ้ามี URL)
-                    if (googleScriptUrl) {
-                        try {
-                            const sheetPayload = {
-                                action: 'SAVE_RESULTS',
-                                quizTitle: `${selfPacedQuiz.title} [แบบทดสอบไม่จับเวลา รหัส ${selfPacedQuiz.fixedPin}]`,
-                                questions: selfPacedQuiz.questions || [],
-                                players: [{
-                                    name: `${playerName} (${passed ? 'ผ่านเกณฑ์' : 'ไม่ผ่านเกณฑ์'} ${correctCount}/${totalQ} ข้อ)`,
-                                    score: correctCount,
-                                    playerAnswers: updatedAnswers
-                                }]
-                            };
-                            fetch(googleScriptUrl, {
-                                method: 'POST',
-                                mode: 'no-cors',
-                                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                                body: JSON.stringify(sheetPayload)
-                            }).catch(() => {});
-                        } catch (e) {}
+                        }).then(() => {
+                            setSelfPacedSheetStatus('✅ บันทึกผลสอบเข้าสู่ระบบเรียบร้อยแล้ว (แอดมินสามารถดูผลและส่งออก Google Sheet ได้ทันที)');
+                        }).catch(err => {
+                            console.error("Save untimed result error:", err);
+                            setSelfPacedSheetStatus('⚠️ บันทึกผลไม่สำเร็จ: กรุณาแจ้งแอดมินเปิดสิทธิ์ untimed_results ใน Firebase Rules');
+                        });
                     }
                 }
             };
@@ -1285,11 +1315,11 @@
                 setSelfPacedAnswers({});
                 setSelfPacedTempChoice(null);
                 setSelfPacedResult(null);
+                setSelfPacedSheetStatus('');
                 savePlayerSession(selfPacedQuiz.fixedPin, spId, playerName, 'UNTIMED');
                 playSound('click');
             };
 
-            // สไตล์กรอบคำตอบ: พื้นหลังสีขาว ตัวอักษรสีดำ ขอบสีตามตัวเลือก
             const choiceStyles = [
                 { border: 'border-red-500', badgeBg: 'bg-red-600', hoverBg: 'hover:bg-red-50' },
                 { border: 'border-blue-500', badgeBg: 'bg-blue-600', hoverBg: 'hover:bg-blue-50' },
@@ -1298,13 +1328,11 @@
             ];
             const optionIcons = ['▲', '◆', '●', '■'];
 
-            // ข้อมูลผู้เล่นปัจจุบันฝั่งมือถือ (โหมดสด)
             const myPlayerRecord = players.find(p => p.id === myPlayerId);
 
             return (
                 <div className="min-h-screen flex flex-col justify-between p-4 max-w-6xl mx-auto relative">
                     
-                    {/* กล่องแจ้งเตือน Toast */}
                     {toastMessage && (
                         <div className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl shadow-2xl text-sm font-bold border transition-all ${
                             toastMessage.type === 'error' ? 'bg-red-900 border-red-500 text-red-200' :
@@ -1315,7 +1343,6 @@
                         </div>
                     )}
 
-                    {/* ป๊อปอัปยืนยันการลบ */}
                     {confirmModal && (
                         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
                             <div className="bg-slate-800 border border-slate-700 rounded-2xl max-w-sm w-full p-6 text-center space-y-4">
@@ -1337,7 +1364,6 @@
                         </div>
                     )}
 
-                    {/* กล่องขยายภาพใหญ่ (Lightbox) */}
                     {zoomImage && (
                         <div 
                             className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex flex-col items-center justify-center p-4"
@@ -1362,7 +1388,6 @@
                         </div>
                     )}
 
-                    {/* แถบหัวเว็บ Header Bar */}
                     <header className="flex justify-between items-center py-3 border-b border-slate-800">
                         <div className="flex items-center gap-2 cursor-pointer" onClick={() => setView('HOME')}>
                             <div className="bg-purple-600 p-2 rounded-lg font-black text-xl tracking-wider">QCK</div>
@@ -1398,7 +1423,6 @@
                         </div>
                     </header>
 
-                    {/* พื้นที่หลัก Main Body */}
                     <main className="my-auto py-6">
                         
                         {/* 1. หน้าแรก HOME */}
@@ -1452,7 +1476,6 @@
                                     </div>
                                 </div>
 
-                                {/* ส่วนเลือกชุดคำถามและโหมดทดสอบ: แสดงเฉพาะเมื่อ Admin Login แล้วเท่านั้น */}
                                 {isAdminAuth ? (
                                     <div ref={quizSectionRef} className="bg-slate-800/40 p-5 rounded-2xl border border-slate-800 text-left space-y-4">
                                         <div className="flex justify-between items-center">
@@ -1520,7 +1543,7 @@
                             </div>
                         )}
 
-                        {/* 2. เข้าสู่ระบบแอดมิน ADMIN LOGIN (Firebase Email & Password) */}
+                        {/* 2. เข้าสู่ระบบแอดมิน ADMIN LOGIN */}
                         {view === 'ADMIN_LOGIN' && (
                             <div className="max-w-md mx-auto bg-slate-800 border border-slate-700 p-8 rounded-2xl shadow-2xl">
                                 <div className="text-center mb-6">
@@ -1620,9 +1643,6 @@
                                             <div>
                                                 <strong className="text-amber-300 font-bold block mb-0.5">Firebase Permission Denied (ไม่มีสิทธิ์เขียนข้อมูล):</strong>
                                                 <span>กรุณาตรวจสอบว่าได้เข้าสู่ระบบด้วยอีเมลแอดมินที่ได้รับอนุญาตใน Firebase Rules แล้ว</span>
-                                                <div className="text-[11px] text-amber-400/90 mt-1">
-                                                    ตรวจสอบ Rules: <code>{`"quizzes": { ".read": true, ".write": "auth != null" }`}</code>
-                                                </div>
                                             </div>
                                         </div>
                                         <a 
@@ -1634,18 +1654,6 @@
                                         </a>
                                     </div>
                                 )}
-
-                                <div className="bg-slate-800/80 border border-emerald-500/40 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2">
-                                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                                        <span className="text-xs font-bold text-emerald-300">
-                                            ☁️ Cloud Auto-Sync: เชื่อมต่อฐานข้อมูลกลางอัตโนมัติ
-                                        </span>
-                                    </div>
-                                    <span className="text-[11px] text-slate-400">
-                                        ห้องสด 6 หลัก (หัก -{WRONG_ANSWER_PENALTY} เมื่อผิด) | ห้องไม่จับเวลา 5 หลัก (วัดผล ผ่าน/ไม่ผ่าน)
-                                    </span>
-                                </div>
 
                                 <div className="space-y-4">
                                     {quizzes.map((q) => (
@@ -1707,7 +1715,7 @@
                             </div>
                         )}
 
-                        {/* 3.5 หน้าดูผลสอบของโหมดไม่จับเวลา 5 หลัก (ADMIN_UNTIMED_RESULTS) */}
+                        {/* 3.5 หน้าดูผลสอบของโหมดไม่จับเวลา 5 หลัก */}
                         {view === 'ADMIN_UNTIMED_RESULTS' && isAdminAuth && viewingUntimedResultsQuiz && (
                             <div className="max-w-4xl mx-auto space-y-6">
                                 <div className="flex flex-wrap justify-between items-center gap-3 border-b border-slate-800 pb-4">
@@ -1722,22 +1730,30 @@
                                             ชุดคำถาม: <strong className="text-white">{viewingUntimedResultsQuiz.title}</strong> • รหัส 5 หลัก: <strong className="text-yellow-400">{viewingUntimedResultsQuiz.fixedPin || '-'}</strong> • เกณฑ์ผ่าน: <strong className="text-emerald-400">{viewingUntimedResultsQuiz.passingScore || 1}/{(viewingUntimedResultsQuiz.questions || []).length} ข้อ</strong>
                                         </p>
                                     </div>
-                                    <button 
-                                        onClick={() => {
-                                            setConfirmModal({
-                                                message: 'ต้องการล้างประวัติผลสอบของชุดคำถามนี้ทั้งหมดใช่หรือไม่?',
-                                                onConfirm: () => {
-                                                    if (dbRef.current) {
-                                                        dbRef.current.ref('untimed_results/' + viewingUntimedResultsQuiz.id).remove();
+                                    <div className="flex gap-2">
+                                        <button 
+                                            onClick={handleExportUntimedToGoogleSheet}
+                                            disabled={isSavingResults || untimedResultsList.length === 0}
+                                            className="bg-green-600 hover:bg-green-500 disabled:opacity-50 px-3 py-1.5 rounded-lg text-xs font-bold">
+                                            {isSavingResults ? '⏳ กำลังส่ง...' : '📊 ส่งออก Google Sheet'}
+                                        </button>
+                                        <button 
+                                            onClick={() => {
+                                                setConfirmModal({
+                                                    message: 'ต้องการล้างประวัติผลสอบของชุดคำถามนี้ทั้งหมดใช่หรือไม่?',
+                                                    onConfirm: () => {
+                                                        if (dbRef.current) {
+                                                            dbRef.current.ref('untimed_results/' + viewingUntimedResultsQuiz.id).remove();
+                                                        }
+                                                        setConfirmModal(null);
+                                                        showToast('ล้างประวัติผลสอบเรียบร้อยแล้ว', 'info');
                                                     }
-                                                    setConfirmModal(null);
-                                                    showToast('ล้างประวัติผลสอบเรียบร้อยแล้ว', 'info');
-                                                }
-                                            });
-                                        }}
-                                        className="bg-red-600/80 hover:bg-red-600 px-3 py-1.5 rounded-lg text-xs font-bold">
-                                        🗑️ ล้างประวัติทั้งหมด
-                                    </button>
+                                                });
+                                            }}
+                                            className="bg-red-600/80 hover:bg-red-600 px-3 py-1.5 rounded-lg text-xs font-bold">
+                                            🗑️ ล้างประวัติ
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <div className="grid grid-cols-3 gap-3 text-center">
@@ -1857,7 +1873,6 @@
                                         </div>
                                     </div>
 
-                                    {/* การตั้งค่าโหมดแบบทดสอบไม่จับเวลา (Fix รหัส 5 หลัก + ตั้งเกณฑ์ผ่านกี่ข้อ) */}
                                     <div className="bg-teal-950/40 border border-teal-500/40 p-4 rounded-xl space-y-3">
                                         <div className="flex items-center justify-between">
                                             <span className="text-xs font-bold text-teal-300 flex items-center gap-1.5">
@@ -1981,7 +1996,6 @@
                                                 />
                                             </div>
 
-                                            {/* แนบรูปภาพประกอบ (สูงสุด 3 รูป) */}
                                             <div className="bg-slate-900/60 p-3.5 rounded-xl border border-slate-700/70 space-y-3">
                                                 <div className="flex justify-between items-center">
                                                     <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
@@ -2104,7 +2118,7 @@
                             </div>
                         )}
 
-                        {/* 5. หน้าห้องรับรองของวิทยากร HOST LOBBY (โหมดสด 6 หลัก) */}
+                        {/* 5. หน้าห้องรับรองของวิทยากร HOST LOBBY */}
                         {view === 'HOST_LOBBY' && isAdminAuth && (
                             <div className="text-center space-y-8 max-w-3xl mx-auto">
                                 <div className="bg-slate-800 border-2 border-purple-500/40 p-6 rounded-3xl inline-block max-w-xl w-full shadow-2xl relative">
@@ -2172,7 +2186,7 @@
                             </div>
                         )}
 
-                        {/* 6. หน้าเล่นเกมของวิทยากร HOST GAME (โหมดสด 6 หลัก) */}
+                        {/* 6. หน้าเล่นเกมของวิทยากร HOST GAME */}
                         {view === 'HOST_GAME' && activeQuiz && (
                             <div className="space-y-6">
                                 <div className="bg-slate-800/80 p-4 rounded-2xl border border-slate-700 flex flex-wrap justify-between items-center gap-3">
@@ -2354,7 +2368,7 @@
                             </div>
                         )}
 
-                        {/* 7. หน้าจอมือถือผู้เล่นกรอก PIN (PLAYER JOIN - รองรับทั้ง 5 หลัก และ 6 หลัก) */}
+                        {/* 7. หน้าจอมือถือผู้เล่นกรอก PIN */}
                         {view === 'PLAYER_JOIN' && (
                             <div className="max-w-md mx-auto bg-slate-800 p-8 rounded-3xl border border-slate-700 shadow-2xl space-y-5">
                                 <div className="text-center">
@@ -2405,7 +2419,7 @@
                             </div>
                         )}
 
-                        {/* 8. หน้าเล่นเกมบนมือถือพนักงาน PLAYER GAME (โหมดสด 6 หลัก) */}
+                        {/* 8. หน้าเล่นเกมบนมือถือพนักงาน PLAYER GAME */}
                         {view === 'PLAYER_GAME' && (
                             <div className="max-w-md mx-auto space-y-6">
                                 <div className="bg-slate-800/80 p-4 rounded-2xl border border-slate-700 flex justify-between items-center">
@@ -2561,10 +2575,9 @@
                             </div>
                         )}
 
-                        {/* 9. หน้าทำแบบทดสอบโหมดไม่จับเวลา (รหัส Fix 5 หลัก) SELF_PACED_TEST */}
+                        {/* 9. หน้าทำแบบทดสอบโหมดไม่จับเวลา (รหัส Fix 5 หลัก) */}
                         {view === 'SELF_PACED_TEST' && selfPacedQuiz && (
                             <div className="max-w-xl mx-auto space-y-5">
-                                {/* แถบสถานะด้านบน */}
                                 <div className="bg-slate-800/90 p-4 rounded-2xl border border-teal-500/40 flex flex-wrap justify-between items-center gap-2">
                                     <div>
                                         <div className="text-xs text-teal-300 font-bold">📝 {selfPacedQuiz.title}</div>
@@ -2577,7 +2590,6 @@
                                     </div>
                                 </div>
 
-                                {/* กรณีทำข้อสอบยังไม่เสร็จ -> แสดงทีละข้อ */}
                                 {!selfPacedResult ? (() => {
                                     const totalQ = selfPacedQuiz.questions.length;
                                     const currentQ = selfPacedQuiz.questions[selfPacedIdx];
@@ -2585,7 +2597,6 @@
 
                                     return (
                                         <div className="space-y-4">
-                                            {/* Progress Bar */}
                                             <div className="space-y-1">
                                                 <div className="flex justify-between text-xs text-slate-400 font-semibold">
                                                     <span>ข้อที่ {selfPacedIdx + 1} จาก {totalQ} ข้อ</span>
@@ -2599,7 +2610,6 @@
                                                 </div>
                                             </div>
 
-                                            {/* กรอบโจทย์สีขาว ตัวอักษรสีดำ */}
                                             <div className="bg-white p-6 rounded-2xl border-2 border-slate-300 text-center shadow-lg">
                                                 <span className="text-xs text-teal-600 font-bold block mb-1">
                                                     คำถามข้อที่ {selfPacedIdx + 1}
@@ -2632,7 +2642,6 @@
                                                 )}
                                             </div>
 
-                                            {/* กรอบตัวเลือกสีขาว ตัวอักษรสีดำ */}
                                             <div className="grid grid-cols-1 gap-3">
                                                 {(currentQ?.options || []).map((opt, idx) => {
                                                     const isSelected = selfPacedTempChoice === idx;
@@ -2663,7 +2672,6 @@
                                                 })}
                                             </div>
 
-                                            {/* ปุ่มย้อนกลับ / ยืนยันคำตอบไปข้อถัดไป */}
                                             <div className="flex gap-3 pt-2">
                                                 {selfPacedIdx > 0 && (
                                                     <button
@@ -2698,7 +2706,6 @@
                                         </div>
                                     );
                                 })() : (
-                                    /* หน้าสรุปผลคะแนน ผ่าน / ไม่ผ่านเกณฑ์ */
                                     <div className={`bg-slate-800 p-8 rounded-3xl border-2 text-center space-y-6 shadow-2xl ${
                                         selfPacedResult.passed ? 'border-emerald-500/60' : 'border-red-500/60'
                                     }`}>
@@ -2716,8 +2723,19 @@
                                                 ตอบถูก <span className={selfPacedResult.passed ? 'text-emerald-400' : 'text-red-400'}>{selfPacedResult.correctCount}</span> / {selfPacedResult.totalCount} ข้อ
                                             </h3>
                                             <p className="text-xs text-slate-400 mt-1">
-                                                (เกณฑ์ผ่านขั้นต่ำ: {selfPacedResult.passingScore} ข้อ • บันทึกผลคะแนนเรียบร้อยแล้ว)
+                                                (เกณฑ์ผ่านขั้นต่ำ: {selfPacedResult.passingScore} ข้อ)
                                             </p>
+                                            {selfPacedSheetStatus && (
+                                                <div className={`mt-3 text-xs font-semibold px-3 py-2 rounded-xl border inline-block ${
+                                                    selfPacedSheetStatus.startsWith('✅') 
+                                                        ? 'bg-emerald-950/80 border-emerald-500/40 text-emerald-300' 
+                                                        : selfPacedSheetStatus.startsWith('⚠️')
+                                                            ? 'bg-amber-950/80 border-amber-500/40 text-amber-300'
+                                                            : 'bg-slate-900 border-slate-700 text-slate-300'
+                                                }`}>
+                                                    {selfPacedSheetStatus}
+                                                </div>
+                                            )}
                                         </div>
 
                                         {selfPacedResult.wrongDetails && selfPacedResult.wrongDetails.length > 0 && (
@@ -2760,7 +2778,6 @@
 
                     </main>
 
-                    {/* กล่องนำเข้าไฟล์ Import JSON */}
                     {showImportModal && isAdminAuth && (
                         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
                             <div className="bg-slate-800 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
@@ -2835,7 +2852,6 @@
                         </div>
                     )}
 
-                    {/* แถบท้าย Footer */}
                     <footer className="text-center text-xs text-slate-600 py-4 border-t border-slate-800">
                         Corporate Quiz App • สำหรับใช้จัดกิจกรรมภายในบริษัท
                     </footer>
